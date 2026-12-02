@@ -3,6 +3,48 @@ import { expect, test, vi } from 'vitest';
 import { a, b, fixture } from '../fixtures/controller';
 import { deferred } from '../fixtures/deferred';
 
+test('a published file opens while an observed refresh is waiting to start', async (t) => {
+  vi.useFakeTimers();
+  const { controller, editors, request, fireHistoryEvent } = fixture();
+
+  t.onTestFinished(() => {
+    controller.dispose();
+    vi.useRealTimers();
+  });
+
+  await controller.selectRepository('one');
+  await controller.handle(request({ kind: 'select-commit', sha: a }));
+  fireHistoryEvent();
+
+  const file = {
+    kind: 'open-file',
+    fileId: `one-${a}`,
+    preview: true,
+  } as const;
+
+  await controller.handle(request(file, 'two'));
+  await controller.handle(request(file, 'one', 0));
+  expect(editors).toHaveLength(0);
+
+  await controller.handle(request(file));
+  expect(editors).toEqual([
+    {
+      id: 'one',
+      fileId: {
+        sha: a,
+        parentSha: null,
+        file: {
+          id: `one-${a}`,
+          status: 'modified',
+          oldPath: 'safe.txt',
+          newPath: 'safe.txt',
+        },
+      },
+      preview: true,
+    },
+  ]);
+});
+
 test('an accepted preview opens its immutable comparison across a repository event refresh', async (t) => {
   const started = deferred<void>();
   const resume = deferred<void>();

@@ -405,7 +405,18 @@ export class PanelController {
         return;
       }
 
-      if (!this.session.current(request.repositoryId, request.generation))
+      // The observed refresh aborts background reads before replacing the
+      // visible generation. Its published file handles still name immutable diffs.
+      const opensObservedFile =
+        body.kind === 'open-file' &&
+        this.observationRefresh === this.session.abort.signal &&
+        this.session.repositoryId === request.repositoryId &&
+        this.session.generation === request.generation;
+
+      if (
+        !opensObservedFile &&
+        !this.session.current(request.repositoryId, request.generation)
+      )
         throw new Error('This request is obsolete.');
       switch (body.kind) {
         case 'restore': {
