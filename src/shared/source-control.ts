@@ -64,13 +64,19 @@ export interface SourceControlRepository {
   commitMode: CommitMode;
 }
 
+export interface SourceControlActivity {
+  repositoryId: string;
+  title: string;
+}
+
 export interface SourceControlState {
   hoverDelay: number;
   repositories: SourceControlRepository[];
   repositoryId: string | null;
   tab: SourceControlTab;
   busy: boolean;
-  activity?: { repositoryId: string; title: string } | null;
+  activity?: SourceControlActivity | null;
+  backgroundActivities?: SourceControlActivity[];
   generating: boolean;
   reveal: { repositoryId: string; path: string; sequence: number } | null;
 }

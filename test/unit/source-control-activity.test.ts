@@ -122,6 +122,83 @@ async function fixture() {
   return { service, states, acks };
 }
 
+test('a running write leaves other repositories and view navigation available', async (t) => {
+  const { service, states } = await fixture();
+  const original = host.backend.repositories()[0];
+
+  if (!original) throw new Error('Missing fixture repository.');
+  const second = {
+    ...original,
+    id: 'second',
+    label: 'second',
+    rootUri: 'file:///second',
+  };
+  const additionalRepository = vi
+    .spyOn(host.backend, 'repositories')
+    .mockReturnValue([original, second]);
+  const writing = deferred<void>();
+  const otherWriting = deferred<void>();
+  const write = vi.fn(async () => ({ sha: 'b'.repeat(40) }));
+
+  for (const { promise } of [writing, otherWriting])
+    write.mockImplementationOnce(async () => {
+      await promise;
+
+      return { sha: 'b'.repeat(40) };
+    });
+  const prepare = vi.spyOn(host.backend, 'prepareChanges').mockResolvedValue({
+    amendPublished: false,
+    write,
+  });
+
+  await service.refresh();
+  service.model
+    .requireRepository(second.id)
+    .checked.setFile('sample.txt', true);
+  service.model.setDraft(second.id, 'Second commit');
+  const first = service.handle({ kind: 'commit', repositoryId: original.id });
+
+  t.onTestFinished(async () => {
+    writing.resolve();
+    otherWriting.resolve();
+    await first;
+    prepare.mockRestore();
+    additionalRepository.mockRestore();
+    service.dispose();
+  });
+
+  await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+  await service.handle({ kind: 'tab', tab: 'stash' });
+  await service.handle({ kind: 'repository', repositoryId: second.id });
+  expect(service.model.tab).toBe('stash');
+  expect(service.model.repositoryId).toBe(second.id);
+  await vi.waitFor(() =>
+    expect(states.at(-1)).toMatchObject({
+      busy: false,
+      activity: {
+        repositoryId: original.id,
+        title: 'Committing checked files…',
+      },
+    }),
+  );
+  await service.handle({ kind: 'commit', repositoryId: original.id });
+  expect(write).toHaveBeenCalledOnce();
+
+  const other = service.handle({ kind: 'commit', repositoryId: second.id });
+
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(states.at(-1)).toMatchObject({
+    busy: true,
+    activity: { repositoryId: second.id, title: 'Committing checked files…' },
+    backgroundActivities: [
+      { repositoryId: original.id, title: 'Committing checked files…' },
+    ],
+  });
+  otherWriting.resolve();
+  await other;
+  expect(service.model.isWriting(original.id)).toBe(true);
+});
+
 test('a completed Commit releases editing while an unrelated stash read is pending', async (t) => {
   const { service, states } = await fixture();
   const stashes = deferred<[]>();

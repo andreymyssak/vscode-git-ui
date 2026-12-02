@@ -53,6 +53,7 @@ test('worktree failures stay quiet across successful history refreshes until wor
     throw new Error('Worktrees unavailable');
   };
 
+  await f.controller.handle(f.request({ kind: 'worktrees' }));
   await f.controller.refresh();
   await f.controller.refresh();
   expect(reportActionError).toHaveBeenCalledExactlyOnceWith(

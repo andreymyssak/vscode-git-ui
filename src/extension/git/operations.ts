@@ -10,19 +10,27 @@ import type { GitApiAccess } from './api';
 import { deleteBranch, deleteBranches } from './branch-deletion';
 import { integrateBranch } from './branch-integration';
 import { BranchRestores } from './branch-restore';
-import type { UpdateBranchDialogs } from './branch-update';
+import type {
+  BranchUpdateExecution,
+  UpdateBranchDialogs,
+} from './branch-update';
 import {
   BranchUpdateBlocked,
   continueBranchUpdate,
   updateBranch,
 } from './branch-update';
+import { BranchUpdateOperations } from './branch-update-operations';
 import { cherryPickCommits } from './cherry-pick';
 import type { GitCli } from './cli';
 import { dropCommits } from './drop-commits';
 import { editCommitMessage } from './message-edit';
 import { GitPartialCompletion } from './partial-completion';
-import { withRepositoryOperation } from './repository-operations';
-import { readReferences } from './resolve';
+import {
+  repositoryOperationDirectory,
+  withRepositoryFetch,
+  withRepositoryOperation,
+} from './repository-operations';
+import { readReference, readTrackingBranches } from './resolve';
 import { applySelectedCommitChanges } from './selected-commit-changes';
 import type { SquashServices } from './squash-operation';
 import { runSquash } from './squash-operation';
@@ -57,6 +65,38 @@ export function createOperations(
   progress?: (phase: 'waiting' | 'running') => Promise<void>,
 ) => Promise<OperationResult> {
   const restores = new BranchRestores(access, cli);
+  const branchUpdates = new BranchUpdateOperations(cli);
+  const execute = ({
+    id,
+    action,
+    context,
+    progress,
+    run,
+  }: {
+    id: string;
+    action: GitAction;
+    context: AbortSignal | undefined;
+    progress: ((phase: 'waiting' | 'running') => Promise<void>) | undefined;
+    run: (execution?: BranchUpdateExecution) => Promise<OperationResult>;
+  }) => {
+    const write = () =>
+      withRepositoryOperation(
+        cli,
+        id,
+        () => run(),
+        context,
+        () => progress?.('running'),
+      );
+
+    if (action.kind === 'update-branch')
+      return branchUpdates.run(id, action, run, context, progress);
+    if (action.kind === 'fetch-all')
+      return repositoryOperationDirectory(cli, id, context).then((directory) =>
+        withRepositoryFetch(directory, write),
+      );
+
+    return write();
+  };
 
   return async (id, requested, context, progress) => {
     const action =
@@ -97,10 +137,12 @@ export function createOperations(
 
     await progress?.('waiting');
 
-    return withRepositoryOperation<OperationResult>(
-      cli,
+    return execute({
       id,
-      async () => {
+      action,
+      context,
+      progress,
+      run: async (execution) => {
         if (context?.aborted) return { kind: 'cancelled', backend: null };
         let backend: 'api' | 'cli' = [
           'cherry-pick',
@@ -118,15 +160,14 @@ export function createOperations(
           refId: string,
           expected: string,
         ): Promise<Reference> => {
-          const refs = await readWithCancellation(
-            () => readReferences(access, id),
+          const ref = await readWithCancellation(
+            () => readReference(access, id, refId),
             action.kind === 'merge-branch' ||
               action.kind === 'rebase-branch' ||
               action.kind === 'create-worktree'
               ? context
               : undefined,
           );
-          const ref = refs.find((ref) => ref.id === refId);
 
           if (!ref || ref.sha !== expected)
             throw new Error(
@@ -287,6 +328,7 @@ export function createOperations(
                 (chosen) => {
                   backend = chosen;
                 },
+                execution,
               );
 
               if (result === null) {
@@ -355,9 +397,15 @@ export function createOperations(
                 throw new Error('Checkout requires a branch.');
               if (ref.kind === 'local') {
                 if (ref.name.startsWith('-')) {
-                  await reference(ref.id, ref.sha);
                   backend = 'cli';
-                  await cli.run(id, ['switch', '--no-guess', '--', ref.name]);
+                  await cli.run(
+                    id,
+                    ['switch', '--no-guess', '--', ref.name],
+                    undefined,
+                    async () => {
+                      await reference(ref.id, ref.sha);
+                    },
+                  );
                 } else {
                   await branchName(ref.name);
                   await reference(ref.id, ref.sha);
@@ -367,39 +415,22 @@ export function createOperations(
                 break;
               }
 
-              const candidates = (await readReferences(access, id)).filter(
-                (item) => item.kind === 'local',
-              );
-              const locals: Reference[] = [];
-
-              for (const candidate of candidates) {
-                const branch = await repo.getBranch(candidate.id);
-                const upstream = branch.upstream;
-
-                if (
-                  upstream &&
-                  (upstream.name === ref.name ||
-                    `${upstream.remote}/${upstream.name}` === ref.name)
-                )
-                  locals.push(candidate);
-              }
-
+              const locals = await readTrackingBranches(cli, id, ref.id);
               const choice = await dialogs.remoteCheckout(ref, locals);
 
               if (!choice) return { kind: 'cancelled', backend: null };
-              await reference(ref.id, ref.sha);
               if (choice.kind === 'existing') {
-                if (
-                  !locals.some(
-                    (local) =>
-                      local.id === choice.refId &&
-                      local.sha === choice.expectedSha,
-                  )
-                )
-                  throw new Error('Choose an offered tracking branch.');
-                const local = await reference(choice.refId, choice.expectedSha);
+                const local = locals.find(
+                  (local) =>
+                    local.id === choice.refId &&
+                    local.sha === choice.expectedSha,
+                );
 
+                if (!local)
+                  throw new Error('Choose an offered tracking branch.');
                 await branchName(local.name);
+                await reference(ref.id, ref.sha);
+                await reference(local.id, local.sha);
                 await access.repository(id).checkout(local.name);
               } else {
                 await branchName(choice.name);
@@ -571,9 +602,7 @@ export function createOperations(
           };
         }
       },
-      context,
-      () => progress?.('running'),
-    ).catch((error: unknown): OperationResult =>
+    }).catch((error: unknown): OperationResult =>
       context && isReadCancellation(error, context)
         ? { kind: 'cancelled', backend: null }
         : {

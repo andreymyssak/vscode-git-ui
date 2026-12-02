@@ -1,7 +1,7 @@
-import type { ActiveLogOperation, PanelBody } from '../../shared/messages';
+import type { PanelBody, RunningLogOperation } from '../../shared/messages';
 import { diagnostics } from '../diagnostics';
 
-type Progress = Omit<ActiveLogOperation, 'requestId'>;
+type Progress = Omit<RunningLogOperation, 'requestId'>;
 
 type Publication = {
   repositoryId: string;
@@ -15,6 +15,7 @@ interface Operation {
   description: Pick<Progress, 'label' | 'refIds' | 'section'> | null;
   key?: string;
   independent?: boolean;
+  concurrent?: boolean;
   work(this: void, progress: OperationProgress): Promise<void>;
 }
 
@@ -30,12 +31,10 @@ interface PendingOperation {
 
 /** Git writes stay ordered; captured targets can proceed during earlier UI reads. */
 export class PanelOperations {
-  private readonly active = new Map<
-    string,
-    { progress: ActiveLogOperation; key: string }
-  >();
+  private readonly active = new Map<string, Map<string, RunningLogOperation>>();
 
   private readonly completion = new Map<string, Promise<void>>();
+  private readonly concurrentWrites = new Map<string, Set<Promise<void>>>();
   private readonly settlements = new Map<string, Set<Promise<void>>>();
   private readonly pending = new Map<string, Map<string, PendingOperation>>();
   private readonly publications = new Map<string, Promise<void>>();
@@ -93,6 +92,8 @@ export class PanelOperations {
     pending.set(key, { operation, phase: 'queued' });
     this.pending.set(repositoryId, pending);
     const previous = this.completion.get(repositoryId);
+    const concurrent =
+      this.concurrentWrites.get(repositoryId) ?? new Set<Promise<void>>();
     const settlements =
       this.settlements.get(repositoryId) ?? new Set<Promise<void>>();
     const predecessors = operation.independent ? [] : [...settlements];
@@ -103,6 +104,7 @@ export class PanelOperations {
     });
     const ready = Promise.allSettled([
       ...(previous ? [previous] : []),
+      ...(operation.concurrent ? [] : concurrent),
       ...predecessors,
     ]);
     const completion = ready.then(() => this.perform(operation, key, release));
@@ -110,10 +112,13 @@ export class PanelOperations {
 
     settlements.add(completion);
     this.settlements.set(repositoryId, settlements);
-    this.completion.set(repositoryId, writeCompletion);
+    if (operation.concurrent) {
+      concurrent.add(writeCompletion);
+      this.concurrentWrites.set(repositoryId, concurrent);
+    } else this.completion.set(repositoryId, writeCompletion);
     try {
       try {
-        if (previous) await this.publish(repositoryId);
+        if (previous || concurrent.size) await this.publish(repositoryId);
       } finally {
         // A failed webview publication cannot release an accepted write's place.
         await completion;
@@ -121,6 +126,11 @@ export class PanelOperations {
     } finally {
       settlements.delete(completion);
       if (!settlements.size) this.settlements.delete(repositoryId);
+      if (operation.concurrent) {
+        concurrent.delete(writeCompletion);
+        if (!concurrent.size) this.concurrentWrites.delete(repositoryId);
+      }
+
       if (this.completion.get(repositoryId) === writeCompletion)
         this.completion.delete(repositoryId);
     }
@@ -142,22 +152,33 @@ export class PanelOperations {
     diagnostics.record('operation.started', { repositoryId, requestId });
     const pending = this.pending.get(repositoryId);
     const entry = pending?.get(key);
+    const active =
+      this.active.get(repositoryId) ?? new Map<string, RunningLogOperation>();
 
     if (entry) entry.phase = 'running';
-    this.active.set(repositoryId, {
-      key,
-      progress: { ...description, requestId, phase: 'running' },
-    });
+    active.set(key, { ...description, requestId, phase: 'running' });
+    this.active.set(repositoryId, active);
     try {
       await this.publish(repositoryId);
       await work({
-        refreshing: () => this.refreshing(repositoryId, key, release),
+        refreshing: async () => {
+          if (!active.has(key)) return;
+          if (entry) entry.phase = 'refreshing';
+          active.set(key, { ...description, requestId, phase: 'refreshing' });
+          try {
+            await this.publish(repositoryId);
+          } finally {
+            diagnostics.record('operation.write-finished', {
+              repositoryId,
+              requestId,
+            });
+            release();
+          }
+        },
         git: async (phase) => {
-          const active = this.active.get(repositoryId);
-
-          if (active?.key !== key) return;
+          if (!active.has(key)) return;
           if (entry) entry.phase = phase;
-          active.progress = { ...active.progress, phase };
+          active.set(key, { ...description, requestId, phase });
           await this.publish(repositoryId);
         },
       });
@@ -168,8 +189,10 @@ export class PanelOperations {
         elapsedMs: performance.now() - started,
       });
       pending?.delete(key);
+      active.delete(key);
       try {
-        if (this.active.get(repositoryId)?.key === key) {
+        if (active.size) await this.publish(repositoryId);
+        else {
           this.active.delete(repositoryId);
           await this.send({
             repositoryId,
@@ -184,40 +207,23 @@ export class PanelOperations {
     }
   }
 
-  private async refreshing(
-    repositoryId: string,
-    key: string,
-    release: () => void,
-  ): Promise<void> {
-    const operation = this.active.get(repositoryId);
-
-    if (!operation || operation.key !== key) return;
-    const entry = this.pending.get(repositoryId)?.get(key);
-
-    if (entry) entry.phase = 'refreshing';
-    this.active.set(repositoryId, {
-      ...operation,
-      progress: { ...operation.progress, phase: 'refreshing' },
-    });
-    try {
-      await this.publish(repositoryId);
-    } finally {
-      diagnostics.record('operation.write-finished', {
-        repositoryId,
-        requestId: this.active.get(repositoryId)?.progress.requestId,
-      });
-      release();
-    }
-  }
-
   async publish(repositoryId: string): Promise<void> {
-    const operation = this.active.get(repositoryId);
+    const active = [...(this.active.get(repositoryId)?.entries() ?? [])];
+    const primary = active.at(-1);
 
-    if (!operation) return;
-    const { requestId, ...progress } = operation.progress;
-    const queued = [...(this.pending.get(repositoryId)?.entries() ?? [])]
-      .filter(([key, item]) => key !== operation.key && item.phase === 'queued')
-      .flatMap(([, item]) =>
+    if (!primary) return;
+    const [key, { requestId, ...progress }] = primary;
+    const pending = this.pending.get(repositoryId);
+    const concurrent = pending?.get(key)?.operation.concurrent
+      ? active
+          .slice(0, -1)
+          .flatMap(([other, operation]) =>
+            pending.get(other)?.operation.concurrent ? [operation] : [],
+          )
+      : [];
+    const queued = [...(pending?.values() ?? [])]
+      .filter((item) => item.phase === 'queued')
+      .flatMap((item) =>
         item.operation.description ? [item.operation.description] : [],
       );
 
@@ -226,7 +232,11 @@ export class PanelOperations {
       requestId,
       body: {
         kind: 'operation-progress',
-        operation: { ...progress, ...(queued.length ? { queued } : {}) },
+        operation: {
+          ...progress,
+          ...(queued.length ? { queued } : {}),
+          ...(concurrent.length ? { concurrent } : {}),
+        },
       },
     });
   }

@@ -122,27 +122,37 @@ export async function applySelectedCommitChanges(
       );
     const pathspecs = paths.map((path) => `:(literal)${path}`);
     const canonical = createWorktreeIdentityResolver();
+    const expectedBranch = `refs/heads/${action.expectedBranch}`;
 
-    const validate = async () => {
+    const validateCheckout = async () => {
+      const checkout = await updateCheckout(reads, id);
+
+      if (
+        checkout.ref !== expectedBranch ||
+        checkout.sha !== action.expectedHeadSha
+      )
+        throw new Error(
+          'The checked-out branch or HEAD changed. Select the files again.',
+        );
+
+      return checkout;
+    };
+
+    const validateWorktree = async (phase: 'prepare' | 'apply') => {
       signal?.throwIfAborted();
       if (
         closed ||
         access.repository(id).rootUri.toString() !== root.toString()
       )
         throw new Error('The repository changed. Select the files again.');
-      const checkout = await updateCheckout(reads, id);
-
-      if (
-        checkout.ref !== `refs/heads/${action.expectedBranch}` ||
-        checkout.sha !== action.expectedHeadSha
-      )
-        throw new Error(
-          'The checked-out branch or HEAD changed. Select the files again.',
-        );
+      if (phase === 'prepare') await validateCheckout();
       await requireNoGitOperation(reads, id, 'applying selected changes');
       const pending = await readSelectedChangeRecovery(reads, id, root.fsPath);
 
       if (pending) {
+        // Verify checkout again before removing a record for another branch.
+        const checkout = await validateCheckout();
+
         if (pending.head !== checkout.sha || pending.branch !== checkout.ref)
           await clearSelectedChangeRecovery(reads, id, pending);
         else if (
@@ -214,7 +224,7 @@ export async function applySelectedCommitChanges(
       signal?.throwIfAborted();
     };
 
-    await validate();
+    await validateWorktree('prepare');
     directory = await mkdtemp(join(tmpdir(), 'git-ui-selected-changes-'));
     const patch = join(directory, 'selected.patch');
 
@@ -236,16 +246,8 @@ export async function applySelectedCommitChanges(
     );
     if (!(await stat(patch)).size)
       throw new Error('The selected files contain no changes to apply.');
-    await validate();
-    const checkout = await updateCheckout(reads, id);
-
-    if (
-      checkout.ref !== `refs/heads/${action.expectedBranch}` ||
-      checkout.sha !== action.expectedHeadSha
-    )
-      throw new Error(
-        'The checked-out branch or HEAD changed. Select the files again.',
-      );
+    await validateWorktree('apply');
+    await validateCheckout();
     signal?.throwIfAborted();
     if (closed)
       throw new Error('The repository closed. Select the files again.');
@@ -254,7 +256,7 @@ export async function applySelectedCommitChanges(
       kind: action.kind,
       paths,
       head: action.expectedHeadSha,
-      branch: `refs/heads/${action.expectedBranch}`,
+      branch: expectedBranch,
     });
 
     try {

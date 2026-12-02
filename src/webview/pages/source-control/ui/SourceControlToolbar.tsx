@@ -51,8 +51,7 @@ export function SourceControlToolbar(props: Props) {
     props.kind === 'commit' && props.operation
       ? operationPresentation(props.operation.kind)
       : null;
-  const treeDisabled =
-    disabled || (props.kind === 'stash' && !props.hasStashes);
+  const treeDisabled = props.kind === 'stash' && !props.hasStashes;
   const [open, setOpen] = useState(false);
   const { refs, floatingStyles, context } = useFloating({
     open,
@@ -78,7 +77,6 @@ export function SourceControlToolbar(props: Props) {
         label="Refresh"
         icon="sync"
         className={styles.iconButton}
-        disabled={disabled}
         onClick={props.onRefresh}
       />
       {props.kind === 'commit' ? (
@@ -118,7 +116,6 @@ export function SourceControlToolbar(props: Props) {
           label="Select Opened File in Changes View"
           icon="target"
           className={styles.iconButton}
-          disabled={disabled}
           onClick={props.onReveal}
         />
       )}

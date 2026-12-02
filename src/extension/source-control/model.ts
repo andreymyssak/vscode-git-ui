@@ -2,6 +2,7 @@ import type { RepositoryInfo } from '../../shared/model';
 import type {
   CommitMode,
   Loaded,
+  SourceControlActivity,
   SourceControlOperation,
   SourceControlRepository,
   SourceControlState,
@@ -42,6 +43,8 @@ type ModelState = Omit<SourceControlState, 'hoverDelay' | 'repositories'> & {
 /** Host-owned inclusion and drafts survive recreation of the webview document. */
 export class SourceControlModel {
   readonly repositories = new Map<string, RepositorySession>();
+  readonly readActivities = new Map<string, SourceControlActivity>();
+  readonly writeActivities = new Map<string, SourceControlActivity>();
   private draftStorageFailed = false;
   private draftStorageGeneration = 0;
   private readonly drafts = new Map<string, string>();
@@ -54,8 +57,7 @@ export class SourceControlModel {
 
   repositoryId: string | null = null;
   tab: SourceControlTab = 'commit';
-  busy = false;
-  activity: Exclude<SourceControlState['activity'], undefined> = null;
+  amendActivity: SourceControlActivity | null = null;
   generating = false;
   error: string | null = null;
   reveal: SourceControlState['reveal'] = null;
@@ -94,7 +96,47 @@ export class SourceControlModel {
         }
   }
 
+  isWriting(id: string): boolean {
+    return this.writeActivities.has(id);
+  }
+
+  clearAmendActivity(id: string): void {
+    if (this.amendActivity?.repositoryId === id) this.amendActivity = null;
+  }
+
+  get busy(): boolean {
+    return this.repositoryId !== null && this.isWriting(this.repositoryId);
+  }
+
+  private activities(): SourceControlActivity[] {
+    const activities = new Map(this.readActivities);
+
+    if (this.amendActivity)
+      activities.set(this.amendActivity.repositoryId, this.amendActivity);
+    for (const [id, activity] of this.writeActivities)
+      activities.set(id, activity);
+
+    const selected = this.repositoryId
+      ? activities.get(this.repositoryId)
+      : undefined;
+
+    return selected
+      ? [
+          selected,
+          ...[...activities.values()].filter(
+            (activity) => activity !== selected,
+          ),
+        ]
+      : [...activities.values()];
+  }
+
+  get activity(): SourceControlActivity | null {
+    return this.activities()[0] ?? null;
+  }
+
   state(): ModelState {
+    const [activity = null, ...backgroundActivities] = this.activities();
+
     return {
       repositories: [...this.repositories.values()].map((repo) => ({
         info: repo.info,
@@ -109,7 +151,8 @@ export class SourceControlModel {
       repositoryId: this.repositoryId,
       tab: this.tab,
       busy: this.busy,
-      activity: this.activity,
+      activity,
+      backgroundActivities,
       generating: this.generating,
       reveal: this.reveal,
     };

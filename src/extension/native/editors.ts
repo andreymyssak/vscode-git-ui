@@ -4,6 +4,8 @@ import { EMPTY_DOCUMENT_SCHEME } from '../../shared/extension-identity';
 import type { GitApiAccess } from '../git/api';
 import type { FileHandle } from '../panel/queries';
 
+let preparingPreview = false;
+
 export function changeUris(
   access: GitApiAccess,
   id: string,
@@ -50,13 +52,31 @@ export async function openChange(
   preview: boolean,
   current: () => boolean = () => true,
 ): Promise<void> {
-  // With no visible text editor, revealing one may restore a maximized panel
-  // and move the clicked row. Keep the gesture guard in this conservative case;
-  // visible text editors open immediately.
-  if (preview && vscode.window.visibleTextEditors.length === 0)
-    await new Promise((resolve) => setTimeout(resolve, 500));
   if (!current()) return;
   const { original, modified } = changeUris(access, id, handle);
+
+  // With no visible text editor, revealing one may restore a maximized panel
+  // and move the clicked row. Start preparing the Git documents without
+  // revealing an editor so a second click can still pin the diff.
+  if (preview && vscode.window.visibleTextEditors.length === 0) {
+    const guard = new Promise((resolve) => setTimeout(resolve, 500));
+
+    if (!preparingPreview) {
+      preparingPreview = true;
+      // Keep background work bounded during rapid selection. The native diff
+      // command still resolves its own inputs and handles non-text files.
+      void Promise.allSettled(
+        [original, modified]
+          .filter((uri) => uri.scheme === 'git')
+          .map(async (uri) => vscode.workspace.openTextDocument(uri)),
+      ).then(() => {
+        preparingPreview = false;
+      });
+    }
+
+    await guard;
+    if (!current()) return;
+  }
 
   await vscode.commands.executeCommand(
     'vscode.diff',

@@ -2,7 +2,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { TestContext } from 'vitest';
-import { assert, expect, test } from 'vitest';
+import { assert, expect, test, vi } from 'vitest';
 
 import {
   applyStash,
@@ -153,6 +153,42 @@ test('selected multi-file restore rejects a conflict atomically and keeps unrela
     ),
   ).rejects.toThrow();
   expect(await f.state()).toEqual(before);
+});
+
+test('selected restore batches compatible patch reads and applies the patch once', async (t) => {
+  const f = await fixture(t);
+  const paths = Array.from({ length: 12 }, (_, i) => `edited ü [${i}].txt`);
+
+  for (const path of paths) await writeFile(join(f.root, path), 'base\n');
+  await f.runGit(['add', '.']);
+  await f.runGit(['commit', '-m', 'Tracked files']);
+  for (const path of paths) await writeFile(join(f.root, path), 'saved\n');
+  await f.runGit(['stash', 'push', '-m', 'Saved edits']);
+  const stash = (await readStashes(f.cli, 'fixture'))[0];
+
+  assert.ok(stash);
+  const files = await readStashFiles(f.cli, 'fixture', stash);
+  const patchReads = vi.spyOn(f.cli, 'runBytes');
+  const patchWrites = vi.spyOn(f.cli, 'runWithInput');
+
+  await restoreStashFiles(
+    f.cli,
+    'fixture',
+    stash.sha,
+    files.filter((file) => file.path !== paths[0]),
+  );
+
+  expect(
+    patchReads.mock.calls.filter(([, args]) => args.includes('--binary')),
+  ).toHaveLength(1);
+  expect(
+    patchWrites.mock.calls.filter(([, args]) => args[0] === 'apply'),
+  ).toHaveLength(1);
+  for (const [i, path] of paths.entries())
+    expect(await readFile(join(f.root, path), 'utf8')).toBe(
+      i === 0 ? 'base\n' : 'saved\n',
+    );
+  expect(await f.runGit(['diff', '--cached', '--name-only'])).toBe('');
 });
 
 test('restoring an untracked saved file refuses to overwrite an existing untracked file', async (t) => {

@@ -268,19 +268,29 @@ export function createChangeQueries(
         ),
       );
     else {
+      let raw: GitChange[];
+
       try {
-        await readWithCancellation(() => repo.getCommit(parent), signal);
-      } catch {
-        checkRepository(id, root, signal);
-        throw new Error(
-          'The parent object is unavailable, possibly in a shallow repository. Retry after making it available through Git. No fetch was started.',
+        raw = await readWithCancellation(
+          () => repo.diffBetween(parent, sha),
+          signal,
         );
+      } catch (error) {
+        checkRepository(id, root, signal);
+        // A successful comparison already establishes that Git could read the parent.
+        try {
+          await readWithCancellation(() => repo.getCommit(parent), signal);
+        } catch {
+          checkRepository(id, root, signal);
+          throw new Error(
+            'The parent object is unavailable, possibly in a shallow repository. Retry after making it available through Git. No fetch was started.',
+          );
+        }
+
+        throw error;
       }
 
-      checkRepository(id, root, signal);
-      files = (
-        await readWithCancellation(() => repo.diffBetween(parent, sha), signal)
-      ).map((item) => fromApiChange(item, repo.rootUri.fsPath));
+      files = raw.map((item) => fromApiChange(item, root));
     }
 
     checkRepository(id, root, signal);
@@ -317,7 +327,7 @@ export function createChangeQueries(
           .then((files) => {
             checkRepository(id, root, abort.signal);
             if (pending.get(key)?.abort !== abort) throw closed();
-            cache.set(key, { root, files: structuredClone(files) });
+            cache.set(key, { root, files });
 
             return files;
           })

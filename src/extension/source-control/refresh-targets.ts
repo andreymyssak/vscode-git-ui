@@ -32,21 +32,28 @@ export class SourceControlRefreshes {
     }
   }
 
-  take(infos: RepositoryInfo[], known: ReadonlySet<string>): RefreshTargets {
+  take(
+    infos: RepositoryInfo[],
+    known: ReadonlySet<string>,
+    writing: (id: string) => boolean,
+  ): RefreshTargets {
     const targets = new Map<string, ReadonlySet<RefreshSection>>();
+    const deferred = new Map<string, Set<RefreshSection>>();
 
-    for (const info of infos) {
-      if (this.all || !known.has(info.id))
-        targets.set(info.id, new Set(refreshSections));
-      else {
-        const sections = this.dirty.get(info.id);
+    for (const { id } of infos) {
+      const sections =
+        this.all || !known.has(id)
+          ? new Set(refreshSections)
+          : this.dirty.get(id);
 
-        if (sections) targets.set(info.id, sections);
-      }
+      if (!sections) continue;
+      if (writing(id)) deferred.set(id, sections);
+      else targets.set(id, sections);
     }
 
     this.all = false;
     this.dirty.clear();
+    for (const [id, sections] of deferred) this.dirty.set(id, sections);
 
     return targets;
   }

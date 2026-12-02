@@ -34,6 +34,18 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
     state?.repositories.find((item) => item.info.id === state.repositoryId) ??
     null;
 
+  const activity = [state?.activity, ...(state?.backgroundActivities ?? [])]
+    .flatMap((item) => {
+      if (!item) return [];
+      const label = state?.repositories.find(
+        ({ info }) =>
+          info.id === item.repositoryId && info.id !== state.repositoryId,
+      )?.info.label;
+
+      return [label ? `${label} · ${item.title}` : item.title];
+    })
+    .join('\n');
+
   useEffect(() => {
     const stop = bridge.subscribe((response) => {
       if (response.kind === 'source-control-draft') {
@@ -124,7 +136,7 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
     bridge.setState(view);
   }, [bridge, view]);
   const chooseTab = (next: SourceControlTab) => {
-    if (!state?.busy && next !== tab) bridge.send({ kind: 'tab', tab: next });
+    if (next !== tab) bridge.send({ kind: 'tab', tab: next });
   };
 
   const collapse = (key: string, collapsed: boolean) => {
@@ -163,16 +175,13 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
       })}
     >
       <ProgressBar active={!!state?.busy || !!state?.activity} />
-      <header className={styles.header}>
+      <header className={styles.header} title={activity || undefined}>
         <div
           role="tablist"
           aria-label="Source Control views"
           className={styles.tabs}
           onKeyDown={(event) => {
-            if (
-              !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) ||
-              state?.busy
-            )
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
               return;
             event.preventDefault();
             const next =
@@ -200,7 +209,6 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
               aria-controls={`source-control-${value}`}
               aria-selected={value === tab}
               tabIndex={value === tab ? 0 : -1}
-              disabled={state?.busy}
               className={styles.tab}
               onClick={() => chooseTab(value)}
             >
@@ -209,13 +217,13 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
           ))}
         </div>
       </header>
-      {state?.activity && (
+      {activity && (
         <p
           role="status"
           aria-label="Source Control activity"
           className={styles.srOnly}
         >
-          {state.activity.title}
+          {activity}
         </p>
       )}
       {!!state && state.repositories.length > 1 && (
@@ -224,7 +232,6 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
           <select
             aria-label="Repository"
             value={repository?.info.id ?? ''}
-            disabled={state.busy}
             onChange={(event) => {
               if (event.currentTarget.value)
                 bridge.send({

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type {
@@ -60,8 +60,9 @@ function fixture() {
       },
     ],
   };
+  const send = vi.fn<SourceControlBridge['send']>();
   const bridge: SourceControlBridge = {
-    send() {},
+    send,
     subscribe(listener) {
       listeners.add(listener);
 
@@ -81,7 +82,7 @@ function fixture() {
 
   emit(state);
 
-  return { state, emit };
+  return { state, emit, send };
 }
 
 test('Source Control announces the current action and clears it after completion', () => {
@@ -124,4 +125,50 @@ test('Amend announces read activity while keeping file inclusion and the draft e
   expect(
     screen.getByRole('checkbox', { name: 'Include sample.txt' }),
   ).toBeEnabled();
+});
+
+test('write progress leaves navigation and diff opening available', () => {
+  const { state, emit, send } = fixture();
+  const first = state.repositories[0];
+
+  if (!first) throw new Error('Missing fixture repository.');
+  emit({
+    ...state,
+    repositories: [
+      first,
+      { ...first, info: { ...first.info, id: 'other', label: 'Other' } },
+    ],
+    busy: true,
+    activity: { repositoryId: 'repo', title: 'Committing checked files…' },
+    backgroundActivities: [
+      { repositoryId: 'other', title: 'Stashing checked files…' },
+    ],
+  });
+
+  const activity = screen.getByRole('status', {
+    name: 'Source Control activity',
+  });
+
+  expect(activity).toHaveTextContent('Committing checked files…');
+  expect(activity).toHaveTextContent('Other · Stashing checked files…');
+  expect(
+    screen.getByRole('checkbox', { name: 'Include sample.txt' }),
+  ).toBeDisabled();
+
+  fireEvent.click(screen.getByRole('treeitem', { name: 'sample.txt' }));
+  expect(send).toHaveBeenCalledWith({
+    kind: 'open-working',
+    repositoryId: 'repo',
+    path: 'sample.txt',
+    index: false,
+  });
+  fireEvent.click(screen.getByRole('tab', { name: 'Stashes' }));
+  expect(send).toHaveBeenCalledWith({ kind: 'tab', tab: 'stash' });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Repository' }), {
+    target: { value: 'other' },
+  });
+  expect(send).toHaveBeenCalledWith({
+    kind: 'repository',
+    repositoryId: 'other',
+  });
 });

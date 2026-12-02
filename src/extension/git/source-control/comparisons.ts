@@ -1,4 +1,4 @@
-import { lstat, readlink } from 'node:fs/promises';
+import { readlink } from 'node:fs/promises';
 
 import * as vscode from 'vscode';
 
@@ -9,7 +9,8 @@ import {
 import type { GitApiAccess } from '../api';
 import type { GitCli } from '../cli';
 import type { StashFile } from './stashes';
-import type { WorkingFile } from './working-changes';
+import { originalEntryAtHead, type WorkingFile } from './working-changes';
+import { workingPathStat } from './working-paths';
 
 function fileUri(access: GitApiAccess, id: string, path: string): vscode.Uri {
   if (
@@ -41,76 +42,51 @@ export async function workingChangeUris(
   const originalPath =
     index || /[RC]/.test(file.status[1] ?? '') ? file.originalPath : file.path;
   const old = fileUri(access, id, originalPath);
-  const head = access.repository(id).state.HEAD?.commit;
+  const repository = access.repository(id);
+  const head = repository.state.HEAD?.commit;
   const originalRef = index ? head : '';
-  const existed = index
-    ? head
-      ? Boolean(
-          await cli.run(id, [
-            'ls-tree',
-            '-z',
-            head,
-            '--',
-            `:(literal)${originalPath}`,
-          ]),
+  const indexEntry = (path: string) =>
+    cli
+      .run(id, ['ls-files', '--stage', '-z', '--', `:(literal)${path}`])
+      .then(Boolean);
+  const working = async () => {
+    const stat = await workingPathStat(repository.rootUri.fsPath, file.path);
+
+    if (!stat) return empty(id, file.path, 'modified');
+    if (!stat.isSymbolicLink()) return current;
+
+    return vscode.Uri.from({
+      scheme: SNAPSHOT_DOCUMENT_SCHEME,
+      path: current.path,
+      query: JSON.stringify(await readlink(current.fsPath)),
+    });
+  };
+
+  const [existed, modified] = await Promise.all([
+    index
+      ? head &&
+        (originalEntryAtHead(file, head) ??
+          cli
+            .run(id, ['ls-tree', '-z', head, '--', `:(literal)${originalPath}`])
+            .then(Boolean))
+      : indexEntry(originalPath),
+    index
+      ? indexEntry(file.path).then((present) =>
+          present
+            ? access.api.toGitUri(current, '')
+            : empty(id, file.path, 'modified'),
         )
-      : false
-    : Boolean(
-        await cli.run(id, [
-          'ls-files',
-          '--stage',
-          '-z',
-          '--',
-          `:(literal)${originalPath}`,
-        ]),
-      );
-  let present: boolean;
-  let working = current;
+      : working(),
+  ]);
 
-  if (index)
-    present = Boolean(
-      await cli.run(id, [
-        'ls-files',
-        '--stage',
-        '-z',
-        '--',
-        `:(literal)${file.path}`,
-      ]),
-    );
-  else {
-    try {
-      const stat = await lstat(current.fsPath);
-
-      if (stat.isSymbolicLink()) {
-        working = vscode.Uri.from({
-          scheme: SNAPSHOT_DOCUMENT_SCHEME,
-          path: current.path,
-          query: JSON.stringify(await readlink(current.fsPath)),
-        });
-      }
-
-      present = true;
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !('code' in error) ||
-        error.code !== 'ENOENT'
-      )
-        throw error;
-      present = false;
-    }
-  }
+  access.repository(id);
 
   return {
     original:
       existed && originalRef !== undefined
         ? access.api.toGitUri(old, originalRef)
         : empty(id, file.path, 'original'),
-    modified: present
-      ? index
-        ? access.api.toGitUri(current, '')
-        : working
-      : empty(id, file.path, 'modified'),
+    modified,
   };
 }
 

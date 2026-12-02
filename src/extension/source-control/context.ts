@@ -2,16 +2,6 @@ import * as vscode from 'vscode';
 
 import type { SourceControlModel } from './model';
 
-export async function clearSourceControlBusy(): Promise<void> {
-  await Promise.resolve(
-    vscode.commands.executeCommand(
-      'setContext',
-      'gitUI.sourceControlBusy',
-      false,
-    ),
-  ).catch(() => undefined);
-}
-
 export async function publishSourceControlContexts(
   model: SourceControlModel,
 ): Promise<void> {
@@ -22,7 +12,7 @@ export async function publishSourceControlContexts(
 
   // Keep native repository title actions independent of the busy key. VS Code
   // debounces menu rebuilds, which can restore toolbar focus after a picker opens.
-  // The host's model.busy guard still rejects competing actions.
+  // The host rejects competing actions for the target repository.
   await Promise.all(
     [
       ['gitUI.changesHasChecked', checked > 0],

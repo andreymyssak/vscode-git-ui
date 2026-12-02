@@ -1,8 +1,9 @@
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
+import { startSelectedChangeRecovery } from '../../src/extension/git/selected-change-recovery';
 import type { FileChange } from '../../src/shared/model';
 import { selectedCommitFixture as setup } from '../fixtures/selected-commit-changes';
 
@@ -25,6 +26,7 @@ test('selected file changes preserve target edits, unchecked files and unrelated
   await writeFile(join(f.root, 'unrelated.txt'), 'staged\n');
   await f.runGit(['add', 'unrelated.txt']);
   const staged = await f.runGit(['ls-files', '--stage', 'unrelated.txt']);
+  const git = vi.spyOn(f.cli, 'run');
   const result = await f.operate('fixture', {
     kind: 'cherry-pick-files',
     sha,
@@ -48,7 +50,82 @@ test('selected file changes preserve target edits, unchecked files and unrelated
   expect(await f.runGit(['ls-files', 'unchecked.txt'])).toBe('');
   expect(await f.runGit(['ls-files', '--stage', 'unrelated.txt'])).toBe(staged);
   expect((await f.runGit(['rev-parse', 'HEAD'])).trim()).toBe(head);
+  expect(
+    git.mock.calls
+      .map(([, args]) => args[0])
+      .filter((command) => command === 'symbolic-ref' || command === 'status'),
+  ).toEqual(['symbolic-ref', 'status', 'status', 'symbolic-ref']);
 });
+
+test.each(['status', 'recovery'] as const)(
+  'selected revert rejects a branch switch during the final %s check even when HEAD stays the same',
+  async (check) => {
+    const f = await setup();
+    const recoveryPath = (
+      await f.runGit([
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'git-ui-selected-changes.json',
+      ])
+    ).trim();
+
+    await f.runGit(['branch', 'alternate']);
+    const run = f.cli.run.bind(f.cli);
+    let checks = 0;
+
+    f.cli.run = async (id, args, signal, before, editors) => {
+      const result = await run(id, args, signal, before, editors);
+      const matching =
+        check === 'status'
+          ? args[0] === 'status'
+          : args[0] === 'rev-parse' &&
+            args.at(-1) === 'git-ui-selected-changes.json';
+
+      if (matching && ++checks === 2) {
+        await f.runGit(['switch', 'alternate']);
+        if (check === 'recovery')
+          await startSelectedChangeRecovery({ run }, id, {
+            root: f.root,
+            kind: 'revert-files',
+            paths: ['sample.txt'],
+            head: f.c,
+            branch: 'refs/heads/alternate',
+          });
+      }
+
+      return result;
+    };
+
+    const result = await f.operate('fixture', {
+      kind: 'revert-files',
+      sha: f.c,
+      parentSha: f.b,
+      expectedHeadSha: f.c,
+      expectedBranch: 'main',
+      files: [
+        {
+          id: 'sample',
+          status: 'modified',
+          oldPath: 'sample.txt',
+          newPath: 'sample.txt',
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/branch or HEAD changed/),
+    });
+    expect(await f.runGit(['branch', '--show-current'])).toBe('alternate\n');
+    expect(await f.runGit(['status', '--porcelain'])).toBe('');
+    if (check === 'recovery')
+      expect(JSON.parse(await readFile(recoveryPath, 'utf8'))).toMatchObject({
+        head: f.c,
+        branch: 'refs/heads/alternate',
+      });
+  },
+);
 
 test('selected additions, renames, deletions and legacy text retain their original bytes', async () => {
   const f = await setup();

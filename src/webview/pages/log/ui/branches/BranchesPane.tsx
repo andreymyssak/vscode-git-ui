@@ -26,14 +26,22 @@ export function BranchesPane({
   'use no memo';
   const id = data.repository?.id ?? '';
   const branch = data.repository?.branch ?? null;
-  const fetching =
-    data.operation?.section === 'branches' &&
-    data.operation.phase === 'running' &&
-    data.operation.refIds.length === 0;
+  const active = data.operation
+    ? [data.operation, ...(data.operation.concurrent ?? [])]
+    : [];
+  const fetching = active.some(
+    (operation) =>
+      operation.section === 'branches' &&
+      operation.phase === 'running' &&
+      operation.refIds.length === 0,
+  );
   const fetchQueued =
-    (data.operation?.phase === 'waiting' &&
-      data.operation.section === 'branches' &&
-      data.operation.refIds.length === 0) ||
+    active.some(
+      (operation) =>
+        operation.section === 'branches' &&
+        operation.phase === 'waiting' &&
+        operation.refIds.length === 0,
+    ) ||
     (data.operation?.queued?.some(
       (operation) =>
         operation.section === 'branches' && operation.refIds.length === 0,

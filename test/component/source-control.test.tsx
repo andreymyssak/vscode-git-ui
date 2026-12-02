@@ -1102,7 +1102,7 @@ test('Stash toolbar expands all stashes, groups directories and keeps restoratio
   await user.click(refresh);
   expect(app.requests.at(-1)).toEqual({ kind: 'refresh' });
   app.emit({ ...app.state(), busy: true });
-  expect(refresh).toBeDisabled();
+  expect(refresh).toBeEnabled();
 });
 
 test('keyboard folder and file selection persist collapse while tab arrows select the next view', async () => {
@@ -1144,7 +1144,7 @@ test('keyboard folder and file selection persist collapse while tab arrows selec
   expect(app.requests.at(-1)).toEqual({ kind: 'tab', tab: 'stash' });
 });
 
-test('loading, errors and no repository stay usable and busy files cannot issue requests', () => {
+test('loading, errors and no repository stay usable while writes block inclusion but allow diffs', () => {
   const app = session({
     ...initialState(),
     repositories: [],
@@ -1172,11 +1172,19 @@ test('loading, errors and no repository stay usable and busy files cannot issue 
   app.emit({ ...initialState(), busy: true });
   const count = app.requests.length;
 
-  fireEvent.click(screen.getByRole('treeitem', { name: 'src/b.ts' }));
-  fireEvent.keyDown(screen.getByRole('treeitem', { name: 'src/b.ts' }), {
-    key: 'Enter',
-  });
+  const row = screen.getByRole('treeitem', { name: 'src/b.ts' });
+
+  fireEvent.keyDown(row, { key: ' ' });
   expect(app.requests).toHaveLength(count);
+  fireEvent.keyDown(row, { key: 'Enter' });
+  expect(app.requests.slice(count)).toEqual([
+    {
+      kind: 'open-working',
+      repositoryId: 'root',
+      path: 'src/b.ts',
+      index: false,
+    },
+  ]);
 });
 
 test('file badges and hover use the current working state after a staged rename', async () => {
@@ -1329,7 +1337,14 @@ test('restored stash expansion requests unloaded files only in the Stash tab', a
 
   fireEvent.click(screen.getByRole('button', { name: 'Apply Stash' }));
   fireEvent.click(file);
-  expect(app.requests).toHaveLength(count);
+  expect(app.requests.slice(count)).toEqual([
+    {
+      kind: 'open-stash-file',
+      repositoryId: 'root',
+      sha: stash.sha,
+      file: { path: 'only.txt', snapshot: 'working' },
+    },
+  ]);
 });
 
 test('message typing survives delayed and older host acknowledgements and accepts a later generated draft', async () => {

@@ -32,6 +32,16 @@ export interface BranchUpdateResult {
   message: string;
 }
 
+export interface BranchUpdateExecution {
+  fetch(
+    this: void,
+    remote: string,
+    ref: string,
+    load: () => Promise<string>,
+  ): Promise<string>;
+  write<T>(this: void, action: () => Promise<T>): Promise<T>;
+}
+
 /** Fetch once, fast-forward when possible, and use native Git for an explicit divergent choice. */
 export async function updateBranch(
   repo: Pick<
@@ -44,11 +54,12 @@ export async function updateBranch(
   dialogs: UpdateBranchDialogs,
   signal?: AbortSignal,
   onWrite?: (backend: 'api' | 'cli') => void,
+  execution?: BranchUpdateExecution,
 ): Promise<BranchUpdateResult | null> {
   const original = await updateCheckout(cli, id);
   const root = await realpath(repo.rootUri.fsPath);
   const validate = (
-    checkout = original,
+    checkout: UpdateCheckout | null = original,
     tip = action.expectedSha,
     cancellable = true,
     requireClean = false,
@@ -65,7 +76,7 @@ export async function updateBranch(
     );
   const target = await validate();
   const finalCheck = async (
-    checkout = original,
+    checkout: UpdateCheckout | null = original,
     tip = action.expectedSha,
     cancellable = true,
     requireClean = false,
@@ -78,25 +89,39 @@ export async function updateBranch(
 
   // A '.' upstream is already local. Fetching it into a checked-out branch
   // would be refused by Git and is unnecessary for resolving its current tip.
-  if (target.remote !== '.')
+  const resolveUpstream = async () =>
+    (await repo.getCommit(action.expectedUpstream)).hash;
+  const fetchUpstream = async () => {
     await repo.fetch({
       remote: target.remote,
       ref: `${target.remoteRef}:${action.expectedUpstream}`,
     });
-  const fetched = (await repo.getCommit(action.expectedUpstream)).hash;
+
+    return resolveUpstream();
+  };
+
+  const fetched =
+    target.remote === '.'
+      ? await resolveUpstream()
+      : await (execution
+          ? execution.fetch(target.remote, target.remoteRef, fetchUpstream)
+          : fetchUpstream());
 
   if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(fetched))
     throw new Error(
       'The upstream commit could not be resolved. Refresh before updating.',
     );
-  await finalCheck();
   const counts = (
-    await cli.run(id, [
-      'rev-list',
-      '--left-right',
-      '--count',
-      `${action.expectedSha}...${fetched}`,
-    ])
+    await cli.run(
+      id,
+      [
+        'rev-list',
+        '--left-right',
+        '--count',
+        `${action.expectedSha}...${fetched}`,
+      ],
+      signal,
+    )
   ).trim();
 
   if (!/^\d+\s+\d+$/.test(counts))
@@ -107,35 +132,43 @@ export async function updateBranch(
   const branch = action.refId.slice('refs/heads/'.length);
   const incoming = `${behind} incoming commit${behind === 1 ? '' : 's'}`;
 
+  const write: BranchUpdateExecution['write'] =
+    execution?.write ?? ((action) => action());
+
+  if (behind && !ahead)
+    return write(async () => {
+      const current = original.ref === action.refId;
+
+      onWrite?.('cli');
+      await cli.run(
+        id,
+        current
+          ? ['merge', '--ff-only', '--no-autostash', fetched]
+          : [
+              'update-ref',
+              '--no-deref',
+              '-m',
+              `${extensionIdentity.displayName}: fast-forward tracked branch`,
+              action.refId,
+              fetched,
+              action.expectedSha,
+            ],
+        undefined,
+        // Moving an unchecked ref does not depend on another branch's tip.
+        () =>
+          finalCheck(
+            current ? original : null,
+            action.expectedSha,
+            true,
+            current,
+          ),
+      );
+
+      return { backend: 'cli', message: `Updated "${branch}": ${incoming}.` };
+    });
+  await finalCheck();
   if (!behind)
     return { backend: 'cli', message: `"${branch}" is already up to date.` };
-  if (!ahead) {
-    onWrite?.('cli');
-    await cli.run(
-      id,
-      original.ref === action.refId
-        ? ['merge', '--ff-only', '--no-autostash', fetched]
-        : [
-            'update-ref',
-            '--no-deref',
-            '-m',
-            `${extensionIdentity.displayName}: fast-forward tracked branch`,
-            action.refId,
-            fetched,
-            action.expectedSha,
-          ],
-      undefined,
-      () =>
-        finalCheck(
-          original,
-          action.expectedSha,
-          true,
-          original.ref === action.refId,
-        ),
-    );
-
-    return { backend: 'cli', message: `Updated "${branch}": ${incoming}.` };
-  }
 
   const currentBranch = original.ref?.slice('refs/heads/'.length) ?? null;
 
@@ -165,17 +198,19 @@ export async function updateBranch(
 
   if (choice === null) return null;
 
-  return continueBranchUpdate(
-    repo,
-    cli,
-    id,
-    {
-      kind: 'continue-update',
-      method: choice,
-      continuation,
-    },
-    signal,
-    onWrite,
+  return write(() =>
+    continueBranchUpdate(
+      repo,
+      cli,
+      id,
+      {
+        kind: 'continue-update',
+        method: choice,
+        continuation,
+      },
+      signal,
+      onWrite,
+    ),
   );
 }
 

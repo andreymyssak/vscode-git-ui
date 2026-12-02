@@ -198,21 +198,13 @@ function StashCard({
     : `${date.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' })} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 
   useEffect(() => {
-    if (active && open && !disabled && stash.files === null)
+    if (active && open && stash.files === null)
       bridge.send({
         kind: 'load-stash',
         repositoryId: repository.info.id,
         sha: stash.sha,
       });
-  }, [
-    active,
-    open,
-    disabled,
-    stash.files,
-    stash.sha,
-    repository.info.id,
-    bridge,
-  ]);
+  }, [active, open, stash.files, stash.sha, repository.info.id, bridge]);
   const check = (items: StashFile[], value: boolean) => {
     if (disabled) return;
     const next = new Set(checked);
@@ -243,11 +235,10 @@ function StashCard({
           aria-expanded={open}
           aria-pressed={selection?.kind === 'stash'}
           aria-controls={id}
-          disabled={disabled}
           onClick={() => {
             onSelect({ viewId: stash.viewId, kind: 'stash' });
             onExpand(key, !open);
-            if (!open && !disabled && stash.files?.kind === 'error')
+            if (!open && stash.files?.kind === 'error')
               bridge.send({
                 kind: 'load-stash',
                 repositoryId: repository.info.id,

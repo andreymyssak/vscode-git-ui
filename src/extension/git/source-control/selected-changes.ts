@@ -74,20 +74,29 @@ function pathspec(paths: readonly string[]): string {
 async function fingerprint(
   cli: GitCli,
   id: string,
-  head: string | null,
-  paths: readonly string[],
-): Promise<string> {
-  const root = (await cli.run(id, ['rev-parse', '--show-toplevel'])).trim();
+  {
+    head,
+    paths,
+    working,
+  }: Pick<SelectionSnapshot, 'head' | 'paths'> & {
+    working?: { root: string; files: readonly WorkingFile[] };
+  },
+) {
+  const root =
+    working?.root ??
+    (await cli.run(id, ['rev-parse', '--show-toplevel'])).trim();
   const branch = await cli
     .run(id, ['symbolic-ref', '--quiet', 'HEAD'])
     .catch(() => '');
+  const index = await indexState(cli, id);
+  const current = working?.files ?? (await readWorkingChanges(cli, id));
   const hash = createHash('sha256');
 
   hash.update(JSON.stringify([id, root, branch, head, paths]));
-  hash.update(await indexState(cli, id));
+  hash.update(index);
   hash.update(
     JSON.stringify(
-      (await readWorkingChanges(cli, id)).filter((file) =>
+      current.filter((file) =>
         [file.path, file.originalPath].some((path) =>
           paths.some((selected) => pathsOverlap(path, selected)),
         ),
@@ -110,7 +119,7 @@ async function fingerprint(
     else throw new Error('Select ordinary changed files.');
   }
 
-  return hash.digest('hex');
+  return { digest: hash.digest('hex'), root, index };
 }
 
 export async function captureSelection(
@@ -181,27 +190,34 @@ export async function captureSelection(
       'The last commit changed. Turn Amend off and review the current commit before amending again.',
     );
 
-  return { head, paths, fingerprint: await fingerprint(cli, id, head, paths) };
+  const { digest } = await fingerprint(cli, id, {
+    head,
+    paths,
+    working: { root, files: current },
+  });
+
+  return { head, paths, fingerprint: digest };
 }
 
 export async function validateSelection(
   cli: GitCli,
   id: string,
   snapshot: SelectionSnapshot,
-): Promise<void> {
+) {
   if (snapshot.paths.length) checkedPaths(snapshot.paths);
   else if (!snapshot.head) throw new Error('There is no last commit to amend.');
   await requireReady(cli, id);
   const head = await headOf(cli, id);
 
-  if (
-    head !== snapshot.head ||
-    (await fingerprint(cli, id, head, snapshot.paths)) !== snapshot.fingerprint
-  ) {
-    throw new Error(
-      'Checked files, HEAD, or staging changed. Refresh and review the checked files again.',
-    );
+  if (head === snapshot.head) {
+    const { digest, root, index } = await fingerprint(cli, id, snapshot);
+
+    if (digest === snapshot.fingerprint) return { root, index };
   }
+
+  throw new Error(
+    'Checked files, HEAD, or staging changed. Refresh and review the checked files again.',
+  );
 }
 
 async function reconcile(
@@ -241,7 +257,7 @@ export async function commitSelected(
     throw new Error(
       'The last commit changed. Review it before amending again.',
     );
-  await validateSelection(cli, id, snapshot);
+  const { root } = await validateSelection(cli, id, snapshot);
   const expectedParents =
     mode.kind === 'amend'
       ? (await cli.run(id, ['show', '-s', '--format=%P', mode.headSha])).trim()
@@ -254,11 +270,7 @@ export async function commitSelected(
     const baseTree = (await index.run(['write-tree'])).trim();
 
     if (snapshot.paths.length)
-      await stageWorkingFiles(
-        index,
-        (await cli.run(id, ['rev-parse', '--show-toplevel'])).trim(),
-        snapshot.paths,
-      );
+      await stageWorkingFiles(index, root, snapshot.paths);
     const tree = (await index.run(['write-tree'])).trim();
 
     if (
@@ -276,8 +288,7 @@ export async function commitSelected(
       .run(id, ['symbolic-ref', '--quiet', 'HEAD'])
       .catch(() => '');
 
-    await validateSelection(cli, id, snapshot);
-    const previousIndex = await indexState(cli, id);
+    const { index: previousIndex } = await validateSelection(cli, id, snapshot);
 
     const sha = await withCheckedCommitHooks(
       cli,
@@ -329,7 +340,11 @@ export async function stashSelected(
 ): Promise<{ sha: string }> {
   if (!message.trim()) throw new Error('Enter a stash description.');
   checkedPaths(snapshot.paths);
-  await validateSelection(cli, id, snapshot);
+  const { root, index: verifiedIndex } = await validateSelection(
+    cli,
+    id,
+    snapshot,
+  );
   const head = snapshot.head;
 
   if (!head)
@@ -339,10 +354,12 @@ export async function stashSelected(
 
   return cli.withTemporaryIndex(id, async (index) => {
     await index.run(['read-tree', head]);
-    const entries = await cli.run(id, ['ls-files', '--stage', '-z']);
     const selected = new Set(snapshot.paths);
-    const selectedEntries = entries
+    const selectedEntries = verifiedIndex
+      .toString('utf8')
       .split('\0')
+      // Drop the tag and space added by ls-files -v for update-index --index-info.
+      .map((entry) => entry.slice(2))
       .filter((entry) => selected.has(entry.slice(entry.indexOf('\t') + 1)));
     const zero = '0'.repeat(head.length);
 
@@ -370,7 +387,6 @@ export async function stashSelected(
     const indexedPaths = new Set(
       selectedEntries.map((entry) => entry.slice(entry.indexOf('\t') + 1)),
     );
-    const root = (await cli.run(id, ['rev-parse', '--show-toplevel'])).trim();
     const existing: string[] = [];
 
     for (const path of snapshot.paths) {
@@ -418,8 +434,7 @@ export async function stashSelected(
       await index.run(['commit-tree', workTree, ...parents, '-m', message])
     ).trim();
 
-    await validateSelection(cli, id, snapshot);
-    const previousIndex = await indexState(cli, id);
+    const { index: previousIndex } = await validateSelection(cli, id, snapshot);
 
     await cli.run(id, ['stash', 'store', '-m', message, sha]);
     try {

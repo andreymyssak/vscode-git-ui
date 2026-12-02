@@ -29,8 +29,6 @@ function fixture(dialog: OperationDialogs['remoteCheckout']) {
   let fail = false;
   const repo = {
     getRefs: async () => refs,
-    getBranch: async (id: string) =>
-      refs.find((ref) => `refs/heads/${ref.name ?? ''}` === id)!,
     status: async () => {},
     checkout: async (name: string) => {
       writes.push(name);
@@ -49,6 +47,8 @@ function fixture(dialog: OperationDialogs['remoteCheckout']) {
       run: async (_id, args) => {
         if (args.includes('--git-common-dir')) return tmpdir();
         calls.push([...args]);
+        if (args[0] === 'for-each-ref')
+          return `refs/heads/tracking\0${sha}\0refs/remotes/origin/main\n`;
 
         return '';
       },

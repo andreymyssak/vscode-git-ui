@@ -222,18 +222,26 @@ export function reduceView(state: ViewState, event: ViewEvent): ViewState {
             : state;
         // Completion ends Git activity before the replacement metadata arrives.
         // Replayed progress must not invalidate an already refreshed snapshot.
-        const writeFinished =
-          body.operation.phase === 'refreshing' &&
-          (state.operation?.requestId !== event.message.requestId ||
-            state.operation.phase !== 'refreshing');
+        const operation = {
+          requestId: event.message.requestId,
+          ...body.operation,
+        };
+        const previous = state.operation
+          ? [state.operation, ...(state.operation.concurrent ?? [])]
+          : [];
+        const writeFinished = [operation, ...(operation.concurrent ?? [])].some(
+          ({ requestId, phase }) =>
+            phase === 'refreshing' &&
+            !previous.some(
+              (entry) =>
+                entry.requestId === requestId && entry.phase === 'refreshing',
+            ),
+        );
 
         return {
           ...state,
           referencesReady: state.referencesReady && !writeFinished,
-          operation: {
-            requestId: event.message.requestId,
-            ...body.operation,
-          },
+          operation,
         };
       }
 
