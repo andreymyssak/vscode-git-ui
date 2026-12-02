@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 
 import { createOperations } from '../../src/extension/git/operations';
 import { deferred } from '../fixtures/deferred';
@@ -66,53 +66,53 @@ test.each(['native fetch', 'divergence dialog'] as const)(
     const entered = deferred<void>();
     const hold = deferred<void>();
     const fetch = f.repo.fetch;
-    let first: Promise<unknown> | undefined;
-    let second: Promise<unknown> | undefined;
+    const updates: Promise<unknown>[] = [];
 
-    try {
-      f.repo.fetch = async (options) => {
-        if (heldStep === 'native fetch') {
+    onTestFinished(async () => {
+      hold.resolve();
+      await Promise.allSettled(updates);
+      await f.dispose();
+    });
+    f.repo.fetch = async (options) => {
+      if (heldStep === 'native fetch') {
+        entered.resolve();
+        await hold.promise;
+      }
+
+      await fetch(options);
+    };
+
+    const operate = createOperations(f.access, f.cli, {
+      remoteCheckout: async () => null,
+      updateDiverged: async () => {
+        if (heldStep === 'divergence dialog') {
           entered.resolve();
           await hold.promise;
         }
 
-        await fetch(options);
-      };
+        return null;
+      },
+    });
 
-      const operate = createOperations(f.access, f.cli, {
-        remoteCheckout: async () => null,
-        updateDiverged: async () => {
-          if (heldStep === 'divergence dialog') {
-            entered.resolve();
-            await hold.promise;
-          }
+    const first = operate(
+      'fixture',
+      update('alpha', f.b, 'refs/remotes/origin/alpha'),
+    );
 
-          return null;
-        },
-      });
+    updates.push(first);
+    const observed = await Promise.race([
+      entered.promise.then(() => true),
+      first.then(() => false),
+    ]);
 
-      first = operate(
-        'fixture',
-        update('alpha', f.b, 'refs/remotes/origin/alpha'),
-      );
-      const observed = await Promise.race([
-        entered.promise.then(() => true),
-        first.then(() => false),
-      ]);
+    expect(observed).toBe(true);
+    const second = operate('fixture', update('beta', f.a, 'refs/heads/feed'));
 
-      expect(observed).toBe(true);
-      second = operate('fixture', update('beta', f.a, 'refs/heads/feed'));
-      expect(
-        await Promise.race([second, delay(1500, 'blocked')]),
-      ).toMatchObject({ kind: 'success' });
-      expect((await f.runGit(['rev-parse', 'beta', 'HEAD'])).trim()).toBe(
-        `${f.c}\n${f.c}`,
-      );
-    } finally {
-      hold.resolve();
-      await Promise.allSettled([first, second]);
-      await f.dispose();
-    }
+    updates.push(second);
+    expect(await second).toMatchObject({ kind: 'success' });
+    expect((await f.runGit(['rev-parse', 'beta', 'HEAD'])).trim()).toBe(
+      `${f.c}\n${f.c}`,
+    );
   },
 );
 
@@ -131,6 +131,10 @@ test('two branches share their native upstream fetch and can fast-forward with a
   let main: Promise<unknown> | undefined;
   let beta: Promise<unknown> | undefined;
 
+  onTestFinished(() => {
+    finishFetch.resolve();
+    finishBeta.resolve();
+  });
   try {
     await f.runGit(['reset', '--hard', f.b]);
     await f.runGit(['branch', '--set-upstream-to=origin/beta', 'main']);
@@ -175,7 +179,6 @@ test('two branches share their native upstream fetch and can fast-forward with a
       await Promise.race([
         betaValidated.promise.then(() => true),
         beta.then(() => false),
-        delay(1500, false),
       ]),
     ).toBe(true);
     await setImmediate();
