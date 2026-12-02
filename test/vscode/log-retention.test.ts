@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { expect } from '@playwright/test';
+import { expect, type Frame } from '@playwright/test';
 import * as vscode from 'vscode';
 
 import { getGitApi } from '../../src/extension/git/api';
@@ -13,10 +13,28 @@ import {
 } from '../fixtures/native-panel';
 import { createFixture } from '../fixtures/repository';
 
+async function showTerminal(
+  terminal: vscode.Terminal,
+  log: Frame,
+): Promise<void> {
+  const webview = log.parentFrame();
+
+  assert.ok(webview);
+  const panelFrame = await webview.frameElement();
+
+  terminal.show();
+  await vscode.commands.executeCommand('workbench.action.terminal.focus');
+  await expect(
+    log.page().locator('.terminal-wrapper:visible').first(),
+  ).toBeVisible();
+  await expect.poll(() => panelFrame.isVisible()).toBe(false);
+}
+
 it('switching to Terminal retains the Log and reflects an amend made while hidden', async () => {
   const f = await createFixture({ prefix: 'git-ui-log-retention-' });
   const terminal = vscode.window.createTerminal({
     name: 'Git UI retention test',
+    location: vscode.TerminalLocation.Panel,
   });
 
   try {
@@ -35,10 +53,7 @@ it('switching to Terminal retains the Log and reflects an amend made while hidde
     await frame.evaluate(() => {
       document.body.dataset.retentionTest = 'keep-live-log';
     });
-    terminal.show();
-    await expect(
-      frame.page().getByRole('tab', { name: /^Terminal(?:\s|$)/ }),
-    ).toHaveAttribute('aria-selected', 'true');
+    await showTerminal(terminal, frame);
     await f.runGit(['commit', '--amend', '-m', 'Amended while Log hidden']);
     const sha = (await f.runGit(['rev-parse', 'HEAD'])).trim();
 
@@ -59,10 +74,7 @@ it('switching to Terminal retains the Log and reflects an amend made while hidde
     await expect(returned.locator('[data-commit-row]').first()).toContainText(
       'Amended while Log hidden',
     );
-    terminal.show();
-    await expect(
-      returned.page().getByRole('tab', { name: /^Terminal(?:\s|$)/ }),
-    ).toHaveAttribute('aria-selected', 'true');
+    await showTerminal(terminal, returned);
     const opened = await vscode.commands.executeCommand<boolean>(
       commandId('open-blame-commit'),
       {
