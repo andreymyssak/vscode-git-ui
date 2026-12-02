@@ -11,6 +11,7 @@ import {
   LOG_VIEW_ID,
   sourceControlCommandId,
 } from '../../src/shared/extension-identity';
+import { isRecord } from '../../src/shared/validation';
 import { selectNativeRepository } from '../fixtures/native-panel';
 import { createFixture } from '../fixtures/repository';
 import { sourceControlFrame } from '../fixtures/source-control-view';
@@ -35,55 +36,131 @@ describe('Git UI Debug', () => {
       assert.ok(repository);
       await repository.status();
       await vscode.commands.executeCommand(`${LOG_VIEW_ID}.focus`);
-      const frame = await selectNativeRepository(root.toString());
-      const contextFor = async (name: string): Promise<unknown> => {
-        const row = frame.getByRole('treeitem', { name, exact: true });
+      const repositoryId = root.toString();
+      const frame = await selectNativeRepository(repositoryId);
+      const contextFor = async ({
+        target,
+        currentBranch,
+        afterGeneration = -1,
+      }: {
+        target: string;
+        currentBranch: string;
+        afterGeneration?: number;
+      }) => {
+        let ready:
+          { context: Record<string, unknown>; generation: number } | undefined;
 
-        await expect(row).toHaveAttribute(
-          'data-vscode-context',
-          /"logOperationBusy":false/,
-        );
-        const encoded = await row.getAttribute('data-vscode-context');
+        await expect
+          .poll(
+            async () => {
+              const [encodedTarget, encodedCurrent] = await frame.evaluate(
+                ({ target, currentBranch }) =>
+                  [target, currentBranch].map((branch) =>
+                    document
+                      .querySelector(
+                        `[data-ref="refs/heads/${CSS.escape(branch)}"]`,
+                      )
+                      ?.getAttribute('data-vscode-context'),
+                  ),
+                { target, currentBranch },
+              );
 
-        assert.ok(encoded);
+              if (!encodedTarget || !encodedCurrent) return false;
+              const context: unknown = JSON.parse(encodedTarget);
+              const current: unknown = JSON.parse(encodedCurrent);
 
-        return JSON.parse(encoded);
+              if (
+                !isRecord(context) ||
+                !isRecord(current) ||
+                context.repositoryId !== repositoryId ||
+                current.repositoryId !== repositoryId ||
+                context.logOperationBusy !== false ||
+                current.logOperationBusy !== false ||
+                context.refCurrent !== false ||
+                current.refCurrent !== true ||
+                typeof context.generation !== 'number' ||
+                context.generation <= afterGeneration ||
+                current.generation !== context.generation
+              )
+                return false;
+
+              ready = { context, generation: context.generation };
+
+              return true;
+            },
+            {
+              message: `Log shows ${target} ready while ${currentBranch} is current`,
+              timeout: 15000,
+            },
+          )
+          .toBe(true);
+        assert.ok(ready);
+
+        return ready;
       };
 
-      const logTab = frame.getByRole('tab', { name: 'Log', exact: true });
-      const debugTab = frame.getByRole('tab', { name: 'Debug', exact: true });
-      const context = await contextFor(topic);
+      const checkout = await contextFor({
+        target: topic,
+        currentBranch: 'main',
+      });
 
-      await debugTab.click();
-      const debug = frame.getByRole('tabpanel', { name: 'Debug' });
-      const entries = debug.locator('pre');
-
-      await expect(entries).toContainText('Git UI');
-      await vscode.commands.executeCommand(commandId('checkout'), context);
+      await vscode.commands.executeCommand(
+        commandId('checkout'),
+        checkout.context,
+      );
       await expect
-        .poll(async () =>
-          (await fixture.runGit(['branch', '--show-current'])).trim(),
+        .poll(
+          async () =>
+            (await fixture.runGit(['branch', '--show-current'])).trim(),
+          {
+            message: 'Git checks out the requested topic branch',
+            timeout: 15000,
+          },
         )
         .toBe(topic);
 
-      await expect(entries).toContainText(
-        /checkout \(operation\.finished\) {2}OK elapsed=\d+ms/,
-      );
+      const deletion = await contextFor({
+        target: unmerged,
+        currentBranch: topic,
+        afterGeneration: checkout.generation,
+      });
 
-      await logTab.click();
-      const deletion = await contextFor(unmerged);
-
-      await debugTab.click();
       await vscode.commands.executeCommand(
         commandId('delete-branch'),
-        deletion,
+        deletion.context,
       );
-      await expect(entries).toContainText(
-        /ERROR {2}delete-branch \(operation\.finished\) {2}elapsed=\d+ms/,
-      );
-      await expect(entries).toContainText('BranchNotFullyMerged');
       assert.ok(await fixture.runGit(['rev-parse', `refs/heads/${unmerged}`]));
       await vscode.commands.executeCommand('notifications.hideToasts');
+      await frame.getByRole('tab', { name: 'Debug', exact: true }).click();
+      const debug = frame.getByRole('tabpanel', { name: 'Debug' });
+      const entries = debug.locator('pre');
+      const expectEntry = (pattern: string | RegExp, message: string) =>
+        expect
+          .poll(
+            async () => {
+              const [text = ''] = await entries.allTextContents();
+
+              return typeof pattern === 'string'
+                ? text.includes(pattern)
+                : pattern.test(text);
+            },
+            { message, timeout: 15000 },
+          )
+          .toBe(true);
+
+      await expectEntry('Git UI', 'Debug shows the Git UI report header');
+      await expectEntry(
+        /checkout \(operation\.finished\) {2}OK elapsed=\d+ms/,
+        'Debug records the successful checkout with its duration',
+      );
+      await expectEntry(
+        /ERROR {2}delete-branch \(operation\.finished\) {2}elapsed=\d+ms/,
+        'Debug records the failed branch deletion with its duration',
+      );
+      await expectEntry(
+        'BranchNotFullyMerged',
+        'Debug records the reason Git refused the branch deletion',
+      );
       await debug
         .getByRole('button', { name: 'Copy diagnostic report' })
         .click();
@@ -103,7 +180,10 @@ describe('Git UI Debug', () => {
       assert.doesNotMatch(report, /"timestamp"|"gitErrorCode"/);
       for (const privateValue of [topic, unmerged, commitMessage, fixture.root])
         assert.ok(!report.includes(privateValue));
-      await expect(entries).toContainText(unmerged);
+      await expectEntry(
+        unmerged,
+        'Debug shows the branch name in the error details',
+      );
       await debug.getByRole('button', { name: 'Copy error details' }).click();
       await expect(debug.getByRole('status')).toHaveText(
         'Error details copied.',
@@ -119,12 +199,13 @@ describe('Git UI Debug', () => {
           'debug-report-native.png',
         ),
       });
-      await logTab.click();
+      await frame.getByRole('tab', { name: 'Log', exact: true }).click();
     } finally {
       await vscode.env.clipboard.writeText(clipboard);
+      await vscode.commands.executeCommand('git.close', root);
       await fixture.dispose();
     }
-  });
+  }).timeout(60000);
 
   it('shows a failed checked-file commit hook while keeping its details out of the standard report', async () => {
     const fixture = await createFixture({ prefix: 'git-ui debug hook ' });
@@ -153,10 +234,29 @@ describe('Git UI Debug', () => {
         sourceControlCommandId('refresh-changes'),
       );
       const changes = await sourceControlFrame();
+      const picker = changes.getByRole('combobox', { name: 'Repository' });
 
-      await changes
-        .getByRole('checkbox', { name: 'Include sample.txt' })
-        .press('Space');
+      if (await picker.isVisible()) await picker.selectOption(root.toString());
+      await expect
+        .poll(async () =>
+          changes
+            .locator('[data-source-control]')
+            .evaluate(
+              (pane, repositoryId) =>
+                JSON.parse(pane.getAttribute('data-vscode-context') ?? '{}')
+                  .repositoryId === repositoryId,
+              root.toString(),
+            ),
+        )
+        .toBe(true);
+      await vscode.commands.executeCommand('notifications.clearAll');
+
+      const checkbox = changes.getByRole('checkbox', {
+        name: 'Include sample.txt',
+      });
+
+      await checkbox.click();
+      await expect(checkbox).toBeChecked();
       await changes
         .getByRole('textbox', { name: 'Commit message' })
         .fill('Private checked commit draft');
@@ -168,9 +268,18 @@ describe('Git UI Debug', () => {
       await frame.getByRole('tab', { name: 'Debug', exact: true }).click();
       const debug = frame.getByRole('tabpanel', { name: 'Debug' });
 
-      await expect(debug.locator('pre')).toContainText(hookFailure, {
-        timeout: 30000,
-      });
+      await expect
+        .poll(
+          async () =>
+            (await debug.locator('pre').allTextContents()).some((text) =>
+              text.includes(hookFailure),
+            ),
+          {
+            timeout: 30000,
+            message: 'Debug shows the fixture pre-commit hook failure',
+          },
+        )
+        .toBe(true);
       assert.equal(await fixture.runGit(['rev-parse', 'HEAD']), head);
       await vscode.commands.executeCommand('notifications.hideToasts');
       await debug
