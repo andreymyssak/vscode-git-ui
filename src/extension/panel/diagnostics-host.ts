@@ -29,11 +29,13 @@ export function attachPanelDiagnostics(view: vscode.WebviewView) {
   let pending: NodeJS.Timeout | undefined;
   let closed = false;
   let header: string | undefined;
-  const report = () => {
+  const report = (
+    mode: NonNullable<Parameters<typeof diagnostics.snapshot>[0]>,
+  ) => {
     header ??= reportHeader();
-    const snapshot = diagnostics.snapshot();
+    const snapshot = diagnostics.snapshot(mode);
 
-    return { count: snapshot.count, text: `${header}\n\n${snapshot.text}` };
+    return { ...snapshot, text: `${header}\n\n${snapshot.text}` };
   };
 
   const send = (requestId: string, body: DiagnosticBody) => {
@@ -52,7 +54,7 @@ export function attachPanelDiagnostics(view: vscode.WebviewView) {
 
   const publish = () => {
     if (!closed && selected && view.visible)
-      send('diagnostics', { kind: 'diagnostics', ...report() });
+      send('diagnostics', { kind: 'diagnostics', ...report('view') });
   };
 
   const updateSubscription = () => {
@@ -74,15 +76,23 @@ export function attachPanelDiagnostics(view: vscode.WebviewView) {
 
   return {
     handle(requestId: string, mode: DiagnosticMode) {
-      if (mode === 'copy') {
+      if (mode === 'copy' || mode === 'copy-errors') {
         if (closed) return;
-        if (!selected) {
+        if (!selected || !view.visible) {
           send(requestId, { kind: 'diagnostics-copy', outcome: 'error' });
 
           return;
         }
 
-        void vscode.env.clipboard.writeText(report().text).then(
+        const snapshot = report(mode === 'copy' ? 'report' : 'errors');
+
+        if (mode === 'copy-errors' && !snapshot.hasErrorDetails) {
+          send(requestId, { kind: 'diagnostics-copy', outcome: 'error' });
+
+          return;
+        }
+
+        void vscode.env.clipboard.writeText(snapshot.text).then(
           () =>
             send(requestId, { kind: 'diagnostics-copy', outcome: 'success' }),
           () => send(requestId, { kind: 'diagnostics-copy', outcome: 'error' }),

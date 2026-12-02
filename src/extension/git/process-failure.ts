@@ -58,7 +58,7 @@ function failureMessage(
   }
 }
 
-/** Transport data stays private to the host; diagnostics never record its text. */
+/** Keep process output out of the standard diagnostic report and native Output. */
 export class GitProcessFailure extends Error {
   readonly code: ProcessDetails['code'];
   readonly signal: ProcessDetails['signal'];

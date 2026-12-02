@@ -287,8 +287,39 @@ describe('native selected commit changes', () => {
     await vscode.commands.executeCommand(commandId('revert-files'), context);
     const repository = (await getGitApi()).repository(id);
 
-    await repository.status();
-    assert.equal(repository.state.mergeChanges.length, 1);
+    try {
+      await mutation
+        .poll(
+          async () =>
+            Boolean(
+              (
+                await fixture.runGit(['ls-files', '--unmerged', '--', 'a.txt'])
+              ).trim(),
+            ),
+          {
+            message:
+              'Git records an unresolved index entry for the reverted file.',
+          },
+        )
+        .toBe(true);
+      await mutation
+        .poll(
+          async () => {
+            await repository.status();
+
+            return repository.state.mergeChanges.map(({ uri }) => uri.fsPath);
+          },
+          { message: 'Source Control reports the Git conflict.' },
+        )
+        .toEqual([vscode.Uri.file(join(fixture.root, 'a.txt')).fsPath]);
+    } catch (error) {
+      await captureNativeActionFailure({
+        frame,
+        name: 'selected-revert-conflict',
+      });
+      throw error;
+    }
+
     assert.match(
       await readFile(join(fixture.root, 'a.txt'), 'utf8'),
       /<<<<<<< /,

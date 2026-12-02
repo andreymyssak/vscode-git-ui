@@ -158,6 +158,30 @@ test('Source Control records the action and its separate write and refresh timin
   expect(report()).not.toMatch(/sample\.txt|My commit/);
 });
 
+test('a successful commit followed by a failed status refresh has no action error details', async (t) => {
+  const installed = installDiagnostics(() => {});
+  const { service } = await fixture();
+  const status = vi
+    .spyOn(host.backend, 'status')
+    .mockRejectedValueOnce(new Error('private background status error'));
+
+  t.onTestFinished(() => {
+    status.mockRestore();
+    service.dispose();
+    installed.dispose();
+  });
+  await service.handle({ kind: 'commit', repositoryId: 'repo' });
+  await vi.waitFor(() =>
+    expect(diagnostics.snapshot('view').text).toMatch(
+      /ERROR {2}commit \(operation\.finished\).*refresh=\d+ms/,
+    ),
+  );
+  expect(diagnostics.snapshot('view').text).not.toContain(
+    'private background status error',
+  );
+  expect(diagnostics.snapshot('errors').hasErrorDetails).toBe(false);
+});
+
 test.each([
   { outcome: 'cancelled', result: null },
   {

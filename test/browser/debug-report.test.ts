@@ -13,6 +13,7 @@ async function deliverLogs(page: Page, count: number, scrollTop?: number) {
         body: {
           kind: 'diagnostics',
           count,
+          hasErrorDetails: false,
           text: Array.from(
             { length: count },
             (_, index) => `Entry ${index + 1}`,

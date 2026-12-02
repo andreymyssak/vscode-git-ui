@@ -287,7 +287,8 @@ function isRequestBody(value: unknown): value is RequestBody {
         keys(value, ['kind', 'mode']) &&
         (value.mode === 'subscribe' ||
           value.mode === 'unsubscribe' ||
-          value.mode === 'copy')
+          value.mode === 'copy' ||
+          value.mode === 'copy-errors')
       );
     case 'worktrees':
       return (

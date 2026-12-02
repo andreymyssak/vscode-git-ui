@@ -123,7 +123,10 @@ export type RequestBody =
     }
   | { kind: 'anchor'; anchor: ScrollAnchor | null }
   | { kind: 'refresh' }
-  | { kind: 'diagnostics'; mode: 'subscribe' | 'unsubscribe' | 'copy' }
+  | {
+      kind: 'diagnostics';
+      mode: 'subscribe' | 'unsubscribe' | 'copy' | 'copy-errors';
+    }
   | { kind: 'source-control' }
   | { kind: 'trust' };
 /** Omitted refs retain the authoritative snapshot in this repository generation. */
@@ -136,7 +139,12 @@ export type HistoryEnrichmentUpdate = Omit<HistoryEnrichment, 'refs'> & {
 export type WorkbenchTabStyle = 'classic' | 'connected' | 'pill';
 export type PanelBody =
   | FileIconThemeMessage
-  | { kind: 'diagnostics'; text: string; count: number }
+  | {
+      kind: 'diagnostics';
+      text: string;
+      count: number;
+      hasErrorDetails: boolean;
+    }
   | { kind: 'diagnostics-copy'; outcome: 'success' | 'error' }
   | { kind: 'workbench-tab-style'; style: WorkbenchTabStyle }
   | { kind: 'filters'; filters: HistoryFilters }
