@@ -55,6 +55,37 @@ for (const count of [1, 2, 3]) {
   });
 }
 
+test('Drop validates the working tree once on entry and once at the reset boundary', async (t) => {
+  const fixture = await createSquashFixture();
+
+  t.onTestFinished(() => fixture.dispose());
+  fixture.access.repository('fixture').status = async () => {};
+
+  const checks: string[] = [];
+  const cli = {
+    run(...args: Parameters<typeof fixture.cli.run>) {
+      if (args[1].includes('--porcelain=v1')) checks.push('validate');
+      if (args[1][0] === 'reset') checks.push('reset boundary');
+
+      return fixture.cli.run(...args);
+    },
+  };
+  const operate = createOperations(fixture.access, cli, {
+    updateDiverged: async () => null,
+    remoteCheckout: async () => null,
+  });
+  const result = await operate('fixture', {
+    kind: 'drop-commits',
+    target: fixture.target,
+  });
+
+  expect(result.kind).toBe('success');
+  expect(checks).toStrictEqual(['validate', 'reset boundary', 'validate']);
+  expect((await fixture.runGit(['rev-parse', 'HEAD'])).trim()).toBe(
+    fixture.initial,
+  );
+});
+
 for (const scenario of [
   'older',
   'gap',

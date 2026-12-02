@@ -43,6 +43,7 @@ Keep unfinished work in named stashes. Restore a whole stash or just the files y
 ## More ways to work with Git
 
 - Create, check out, rename, delete, update, merge, or rebase branches. Restore an accidentally deleted branch from its notification.
+- Use **Force Push** in the **Git UI Changes** menu to update the current branch's upstream with a lease that protects intervening remote commits.
 - Cherry-pick commits, edit messages, squash, or drop eligible commits. Create a branch or tag from a commit.
 - Create a worktree for another branch, open it in this window or a new one, and remove it when finished.
 
@@ -57,6 +58,8 @@ Install Git UI and open a Git repository in VS Code. The **Git UI** tab in the b
 Git UI has no account, cloud backend, or analytics service. Fetch connects to your configured Git remotes using VS Code's Git authentication. Optional commit message generation uses a language model configured in VS Code and sends only the checked changes to that provider when you request it. You can edit the draft before committing.
 
 ## Feedback and contributions
+
+After a failed or slow operation, open **Debug** in the bottom **Git UI** panel and choose **Copy diagnostic report** to copy up to 600 recent entries.
 
 [Report a bug or suggest a feature](https://github.com/andreymyssak/vscode-git-ui/issues). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -5,7 +5,10 @@ import * as vscode from 'vscode';
 import { dirtySelectedDocuments } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import type { SourceControlModel } from './model';
-import { requireLiveRepository } from './writes';
+import {
+  requireLiveRepository,
+  type SourceControlWriteOutcome,
+} from './writes';
 
 /** VS Code owns restoration from the index and deletion/trash of untracked files. */
 export async function discardWorking(options: {
@@ -13,7 +16,7 @@ export async function discardWorking(options: {
   model: SourceControlModel;
   id: string;
   path: string;
-}): Promise<void> {
+}): Promise<SourceControlWriteOutcome> {
   const { runtime, model, id, path } = options;
 
   requireLiveRepository(runtime, model, id);
@@ -56,7 +59,7 @@ export async function discardWorking(options: {
     action,
   );
 
-  if (answer !== action) return;
+  if (answer !== action) return 'cancelled';
   await prepared.write({
     beforeWrite: () => {
       requireLiveRepository(runtime, model, id);

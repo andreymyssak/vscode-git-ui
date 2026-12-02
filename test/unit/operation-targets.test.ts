@@ -27,9 +27,12 @@ function fixture(dialog: OperationDialogs['remoteCheckout']) {
   const writes: string[] = [];
   const calls: string[][] = [];
   let fail = false;
+  let statusReads = 0;
   const repo = {
     getRefs: async () => refs,
-    status: async () => {},
+    status: async () => {
+      statusReads++;
+    },
     checkout: async (name: string) => {
       writes.push(name);
       if (fail) throw new Error('Uncertain native write');
@@ -60,6 +63,7 @@ function fixture(dialog: OperationDialogs['remoteCheckout']) {
     run,
     writes,
     calls,
+    statusReads: () => statusReads,
     move: () => {
       refs = refs.map((ref) =>
         ref.type === 1 ? { ...ref, commit: changed } : ref,
@@ -89,6 +93,7 @@ test('remote checkout offers local tracking branch', async () => {
     ).kind,
   ).toBe('success');
   expect(f.writes).toStrictEqual(['tracking']);
+  expect(f.statusReads()).toBe(0);
 });
 test('changed target after dialog rejects write', async () => {
   const f = fixture(async () => {

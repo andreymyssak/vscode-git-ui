@@ -1,6 +1,6 @@
 {
   "name": "git-ui-native",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "description": "Finally, a proper Git UI for VS Code. Inspired by JetBrains IDEs.",
   "icon": "assets/marketplace-icon.png",
@@ -519,6 +519,12 @@
         "enablement": "isWorkspaceTrusted && gitUI.changesHasRepository"
       },
       {
+        "command": "gitUI.force-push",
+        "title": "Force Push",
+        "category": "Git UI",
+        "enablement": "isWorkspaceTrusted && gitUI.changesHasRepository"
+      },
+      {
         "command": "gitUI.checkout-branch",
         "title": "Checkout",
         "category": "Git UI",
@@ -1029,6 +1035,10 @@
           "when": "false"
         },
         {
+          "command": "gitUI.force-push",
+          "when": "false"
+        },
+        {
           "command": "gitUI.checkout-branch",
           "when": "false"
         },
@@ -1142,14 +1152,19 @@
           "group": "1_repository@2"
         },
         {
-          "command": "gitUI.checkout-branch",
+          "command": "gitUI.force-push",
           "when": "view == gitUI.changes",
           "group": "1_repository@3"
         },
         {
-          "command": "gitUI.fetch",
+          "command": "gitUI.checkout-branch",
           "when": "view == gitUI.changes",
           "group": "1_repository@4"
+        },
+        {
+          "command": "gitUI.fetch",
+          "when": "view == gitUI.changes",
+          "group": "1_repository@5"
         },
         {
           "submenu": "gitUI.changes.branchActions",

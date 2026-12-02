@@ -1,4 +1,12 @@
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
+
+import type { Backend, GitAction } from '../shared/model';
+import {
+  sourceControlRepositoryActions,
+  type SourceControlRequest,
+} from '../shared/source-control';
+import { isRecord } from '../shared/validation';
+import { GitProcessFailure } from './git/process-failure';
 
 export type DiagnosticEvent =
   | 'queue.accepted'
@@ -8,6 +16,7 @@ export type DiagnosticEvent =
   | 'operation.duplicate'
   | 'operation.started'
   | 'operation.write-finished'
+  | 'operation.failed'
   | 'operation.finished'
   | 'command.started'
   | 'command.finished'
@@ -18,6 +27,13 @@ export type DiagnosticEvent =
   | 'draft.storage-recovered';
 
 type Level = 'debug' | 'warn' | 'info';
+
+type WriteEntry = (level: Level, entry: string) => void;
+
+type Outcome =
+  'success' | 'error' | 'cancelled' | 'superseded' | 'conflict' | 'unverified';
+
+type Area = 'log' | 'source-control';
 
 interface Metadata {
   repositoryId?: string;
@@ -34,80 +50,300 @@ interface Metadata {
     | 'blame'
     | 'resolve';
   elapsedMs?: number;
+  queueMs?: number | undefined;
+  writeMs?: number | undefined;
+  refreshMs?: number | undefined;
+  area?: Area;
+  action?: string | undefined;
+  backend?: Backend | null | undefined;
   command?: string | undefined;
-  outcome?: 'success' | 'error' | 'cancelled' | 'superseded';
+  outcome?: Outcome;
   error?: unknown;
 }
 
-let destination: ((level: Level, entry: string) => void) | null = null;
-const correlation = (value: string | undefined) =>
-  value === undefined
-    ? undefined
-    : createHash('sha256').update(value).digest('hex').slice(0, 12);
+const capacity = 600;
+const listeners = new Set<() => void>();
+
+type DiagnosticRecord = ReturnType<typeof createRecord>;
+
+interface Session {
+  write: WriteEntry;
+  key: Buffer;
+  entries: DiagnosticRecord[];
+  written: number;
+}
+
+let session: Session | null = null;
+const logActions = new Set<string>([
+  'branch-from-commit',
+  'checkout',
+  'cherry-pick',
+  'cherry-pick-commits',
+  'cherry-pick-files',
+  'continue-update',
+  'create-branch',
+  'create-branch-checkout',
+  'create-worktree',
+  'delete-branch',
+  'delete-branches',
+  'delete-worktrees',
+  'drop-commits',
+  'edit-commit-message',
+  'fetch-all',
+  'merge-branch',
+  'rebase-branch',
+  'rename-branch',
+  'restore-branch',
+  'revert-files',
+  'squash-commits',
+  'tag-from-commit',
+  'update-branch',
+] satisfies GitAction['kind'][]);
+const sourceControlActions = new Set<string>([
+  ...sourceControlRepositoryActions,
+  'abort-operation',
+  'accept-current',
+  'accept-incoming',
+  'commit',
+  'commit-selected',
+  'delete-files',
+  'delete-stash',
+  'delete-stash-files',
+  'discard-working',
+  'rename-stash',
+  'restore-stash',
+  'restore-stash-files',
+  'rollback',
+  'stage-files',
+  'stash',
+  'stash-selected',
+  'stash-silently',
+  'unstage-files',
+] satisfies SourceControlRequest['kind'][]);
 const commands = new Set([
-  'rev-parse',
-  'status',
-  'log',
-  'show',
+  'add',
+  'apply',
+  'blame',
+  'branch',
+  'cat-file',
+  'check-attr',
+  'check-ref-format',
+  'checkout',
+  'cherry-pick',
+  'commit',
+  'commit-tree',
+  'config',
   'diff',
+  'diff-tree',
+  'fetch',
   'for-each-ref',
+  'hash-object',
+  'log',
   'ls-files',
   'ls-tree',
-  'blame',
-  'stash',
-  'fetch',
-  'branch',
-  'update-ref',
-  'rebase',
   'merge',
-  'commit',
-  'cherry-pick',
-  'revert',
+  'merge-base',
+  'push',
+  'read-tree',
+  'rebase',
+  'remote',
   'reset',
-  'apply',
+  'restore',
+  'revert',
+  'rev-list',
+  'rev-parse',
+  'show',
+  'show-ref',
+  'stash',
+  'status',
+  'switch',
+  'symbolic-ref',
+  'tag',
+  'update-index',
+  'update-ref',
+  'version',
   'worktree',
+  'write-tree',
+]);
+const errorNames = new Set([
+  'AbortError',
+  'TimeoutError',
+  'Error',
+  'TypeError',
+  'RangeError',
+]);
+// Codes published by the VS Code Git API. Unknown codes can contain command text.
+const gitErrorCodes = new Set([
+  'AuthenticationFailed',
+  'BadRevision',
+  'BranchAlreadyExists',
+  'BranchFastForwardRejected',
+  'BranchNotFullyMerged',
+  'CantAccessRemote',
+  'CantLockRef',
+  'CherryPickConflict',
+  'Conflict',
+  'DirtyWorkTree',
+  'ForcePushWithLeaseRejected',
+  'ForcePushWithLeaseIfIncludesRejected',
+  'InvalidBranchName',
+  'LocalChangesOverwritten',
+  'NoUpstreamBranch',
+  'NotASafeGitRepository',
+  'PermissionDenied',
+  'PushRejected',
+  'RemoteConnectionError',
+  'RepositoryIsLocked',
+  'RepositoryNotFound',
+  'StashConflict',
+  'UnmergedChanges',
+  'WorktreeAlreadyExists',
+  'WorktreeBranchAlreadyUsed',
+  'WorktreeContainsChanges',
 ]);
 
+function correlation(key: Buffer, value: string | undefined) {
+  if (value === undefined) return undefined;
+
+  return createHmac('sha256', key).update(value).digest('hex').slice(0, 12);
+}
+
+function rounded(duration: number | undefined) {
+  return duration !== undefined && Number.isFinite(duration)
+    ? Math.round(duration)
+    : undefined;
+}
+
+function observerLevel(event: DiagnosticEvent, outcome: Outcome | undefined) {
+  if (outcome === 'error') return 'error';
+  if (outcome === 'conflict' || event === 'draft.storage-failed') return 'warn';
+  if (event === 'operation.finished' || event === 'draft.storage-recovered')
+    return 'info';
+
+  return 'debug';
+}
+
+function numericExitCode(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value)
+    ? value
+    : undefined;
+}
+
+function gitFailureDetails(error: unknown) {
+  for (const cause of [
+    error,
+    error instanceof Error ? error.cause : undefined,
+  ]) {
+    if (cause instanceof GitProcessFailure)
+      return {
+        processFailure: cause.reason,
+        exitCode: numericExitCode(cause.code),
+      };
+    if (!isRecord(cause)) continue;
+    const { gitErrorCode, exitCode } = cause;
+
+    if (typeof gitErrorCode === 'string' && gitErrorCodes.has(gitErrorCode))
+      return { gitErrorCode, exitCode: numericExitCode(exitCode) };
+  }
+
+  return {};
+}
+
 /** No raw paths, user text, command arguments or Error.message cross this boundary. */
+function createRecord(event: DiagnosticEvent, metadata: Metadata, key: Buffer) {
+  const { action, area, command, error, outcome } = metadata;
+  const actions = area === 'log' ? logActions : sourceControlActions;
+  const errorName = error instanceof Error ? error.name : undefined;
+  const errorKind =
+    errorName !== undefined
+      ? errorNames.has(errorName)
+        ? errorName
+        : 'Error'
+      : error === undefined
+        ? undefined
+        : 'unknown';
+
+  return {
+    timestamp: new Date().toISOString(),
+    level: observerLevel(event, outcome),
+    event,
+    repository: correlation(key, metadata.repositoryId),
+    request: correlation(key, metadata.requestId),
+    generation: metadata.generation,
+    source: metadata.source,
+    area,
+    action: area && action && actions.has(action) ? action : undefined,
+    elapsedMs: rounded(metadata.elapsedMs),
+    queueMs: rounded(metadata.queueMs),
+    writeMs: rounded(metadata.writeMs),
+    refreshMs: rounded(metadata.refreshMs),
+    command:
+      command === undefined
+        ? undefined
+        : commands.has(command)
+          ? command
+          : 'other',
+    backend: metadata.backend,
+    outcome,
+    errorKind,
+    ...gitFailureDetails(error),
+  };
+}
+
+function timing(label: string, milliseconds: number | undefined) {
+  return milliseconds === undefined ? undefined : `${label}=${milliseconds}ms`;
+}
+
+function formatRecord(entry: DiagnosticRecord): string {
+  const command = entry.command && `git ${entry.command}`;
+  const subject = entry.action ?? command ?? entry.source;
+  const event = subject ? `${subject} (${entry.event})` : entry.event;
+  const outcome = entry.outcome === 'success' ? 'OK' : entry.outcome;
+  const error =
+    entry.errorKind &&
+    (entry.errorKind !== 'Error' ||
+      (!entry.gitErrorCode && !entry.processFailure))
+      ? `error=${entry.errorKind}`
+      : undefined;
+  const details = [
+    outcome === 'error' ? undefined : outcome,
+    timing('elapsed', entry.elapsedMs),
+    timing('queue', entry.queueMs),
+    timing('write', entry.writeMs),
+    timing('refresh', entry.refreshMs),
+    entry.gitErrorCode,
+    entry.processFailure && `process=${entry.processFailure}`,
+    entry.exitCode !== undefined ? `exit=${entry.exitCode}` : undefined,
+    error,
+    entry.backend && `backend=${entry.backend}`,
+    entry.area && `area=${entry.area}`,
+    entry.action && entry.command && `command=${entry.command}`,
+    (entry.action || command) && entry.source && `source=${entry.source}`,
+    entry.request && `req=${entry.request}`,
+    entry.repository && `repo=${entry.repository}`,
+    entry.generation !== undefined ? `gen=${entry.generation}` : undefined,
+  ].filter(Boolean);
+  const prefix = `${entry.timestamp.slice(11, 23)}  ${entry.level.toUpperCase().padEnd(5)}  ${event}`;
+
+  return details.length ? `${prefix}  ${details.join(' ')}` : prefix;
+}
+
 export const diagnostics = {
   record(event: DiagnosticEvent, metadata: Metadata = {}): void {
-    if (!destination) return;
-    const errorKind =
-      metadata.error instanceof Error
-        ? [
-            'AbortError',
-            'TimeoutError',
-            'Error',
-            'TypeError',
-            'RangeError',
-          ].includes(metadata.error.name)
-          ? metadata.error.name
-          : 'Error'
-        : metadata.error === undefined
-          ? undefined
-          : 'unknown';
-    const entry = {
-      event,
-      repository: correlation(metadata.repositoryId),
-      request: correlation(metadata.requestId),
-      generation: metadata.generation,
-      source: metadata.source,
-      elapsedMs:
-        metadata.elapsedMs === undefined
-          ? undefined
-          : Math.round(metadata.elapsedMs),
-      command:
-        metadata.command === undefined
-          ? undefined
-          : commands.has(metadata.command)
-            ? metadata.command
-            : 'other',
-      outcome: metadata.outcome,
-      errorKind,
-    };
+    const active = session;
+
+    if (!active) return;
+    let entry: DiagnosticRecord;
 
     try {
-      destination(
+      entry = createRecord(event, metadata, active.key);
+    } catch {
+      return;
+    }
+
+    active.entries[active.written++ % capacity] = entry;
+    try {
+      active.write(
         event === 'draft.storage-failed'
           ? 'warn'
           : event === 'draft.storage-recovered'
@@ -118,17 +354,64 @@ export const diagnostics = {
     } catch {
       /* Logging is observational and cannot affect product operations. */
     }
+
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        /* The native channel and other listeners continue independently. */
+      }
+    }
+  },
+
+  snapshot(): { text: string; count: number } {
+    if (!session) return { text: '', count: 0 };
+    const { entries, written } = session;
+    const lines: string[] = [];
+    const omitted = written - entries.length;
+    const start = omitted > 0 ? written % capacity : 0;
+    let date = '';
+
+    if (omitted > 0) lines.push(`${omitted} older entries omitted`);
+    for (let offset = 0; offset < entries.length; offset++) {
+      const entry = entries[(start + offset) % capacity];
+
+      if (!entry) continue;
+      const entryDate = entry.timestamp.slice(0, 10);
+
+      if (entryDate !== date) {
+        date = entryDate;
+        lines.push(`${date} UTC`);
+      }
+
+      lines.push(formatRecord(entry));
+    }
+
+    return { text: lines.join('\n'), count: entries.length };
+  },
+
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+
+    return () => {
+      listeners.delete(listener);
+    };
   },
 };
 
-export function installDiagnostics(
-  write: (level: Level, entry: string) => void,
-) {
-  destination = write;
+export function installDiagnostics(write: WriteEntry) {
+  const installed: Session = {
+    write,
+    key: randomBytes(32),
+    entries: [],
+    written: 0,
+  };
+
+  session = installed;
 
   return {
     dispose() {
-      if (destination === write) destination = null;
+      if (session === installed) session = null;
     },
   };
 }

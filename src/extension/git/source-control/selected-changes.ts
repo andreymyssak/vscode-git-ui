@@ -85,11 +85,11 @@ async function fingerprint(
   const root =
     working?.root ??
     (await cli.run(id, ['rev-parse', '--show-toplevel'])).trim();
-  const branch = await cli
-    .run(id, ['symbolic-ref', '--quiet', 'HEAD'])
-    .catch(() => '');
-  const index = await indexState(cli, id);
-  const current = working?.files ?? (await readWorkingChanges(cli, id));
+  const [branch, index, current] = await Promise.all([
+    cli.run(id, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => ''),
+    indexState(cli, id),
+    working?.files ?? readWorkingChanges(cli, id),
+  ]);
   const hash = createHash('sha256');
 
   hash.update(JSON.stringify([id, root, branch, head, paths]));
@@ -119,7 +119,7 @@ async function fingerprint(
     else throw new Error('Select ordinary changed files.');
   }
 
-  return { digest: hash.digest('hex'), root, index };
+  return { digest: hash.digest('hex'), root, index, branch };
 }
 
 export async function captureSelection(
@@ -210,9 +210,13 @@ export async function validateSelection(
   const head = await headOf(cli, id);
 
   if (head === snapshot.head) {
-    const { digest, root, index } = await fingerprint(cli, id, snapshot);
+    const { digest, root, index, branch } = await fingerprint(
+      cli,
+      id,
+      snapshot,
+    );
 
-    if (digest === snapshot.fingerprint) return { root, index };
+    if (digest === snapshot.fingerprint) return { root, index, branch };
   }
 
   throw new Error(
@@ -267,16 +271,15 @@ export async function commitSelected(
     await index.run(
       snapshot.head ? ['read-tree', snapshot.head] : ['read-tree', '--empty'],
     );
-    const baseTree = (await index.run(['write-tree'])).trim();
+    const base = snapshot.head ?? (await index.run(['write-tree'])).trim();
 
     if (snapshot.paths.length)
       await stageWorkingFiles(index, root, snapshot.paths);
-    const tree = (await index.run(['write-tree'])).trim();
 
     if (
       mode.kind === 'new' &&
       snapshot.head &&
-      tree ===
+      (await index.run(['write-tree'])).trim() ===
         (await cli.run(id, ['rev-parse', `${snapshot.head}^{tree}`])).trim()
     ) {
       throw new Error(
@@ -284,19 +287,20 @@ export async function commitSelected(
       );
     }
 
-    const branch = await cli
-      .run(id, ['symbolic-ref', '--quiet', 'HEAD'])
-      .catch(() => '');
-
-    const { index: previousIndex } = await validateSelection(cli, id, snapshot);
+    const { index: previousIndex, branch } = await validateSelection(
+      cli,
+      id,
+      snapshot,
+    );
 
     const sha = await withCheckedCommitHooks(
       cli,
       id,
       {
+        root,
         head: snapshot.head,
         branch: branch.trim(),
-        base: snapshot.head ?? baseTree,
+        base,
         paths: snapshot.paths,
       },
       (hooksPath) =>

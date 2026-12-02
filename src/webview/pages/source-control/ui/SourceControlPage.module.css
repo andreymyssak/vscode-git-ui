@@ -10,6 +10,11 @@
   font: inherit;
 }
 .header {
+  --git-ui-tab-surface: var(
+    --vscode-sideBar-background,
+    var(--vscode-editor-background, #181818)
+  );
+
   display: flex;
   align-items: center;
   padding: 0 6px;
@@ -24,17 +29,7 @@
   min-width: 0;
 }
 .tab {
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
   padding: 8px 10px 6px;
-  color: var(--vscode-descriptionForeground);
-}
-.tab[aria-selected='true'] {
-  border-bottom-color: var(
-    --vscode-panelTitle-activeBorder,
-    var(--vscode-focusBorder)
-  );
-  color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground));
 }
 .repository {
   display: flex;

@@ -107,7 +107,10 @@ export function readSaved(saved: unknown): RestorableView {
   return {
     ...defaults,
     repositoryId: isString(saved.repositoryId) ? saved.repositoryId : null,
-    activeView: saved.activeView === 'worktrees' ? 'worktrees' : 'log',
+    activeView:
+      saved.activeView === 'worktrees' || saved.activeView === 'debug'
+        ? saved.activeView
+        : 'log',
     scope,
     text: isString(saved.text, 4096) ? saved.text : '',
     selectedRefId: isString(saved.selectedRefId) ? saved.selectedRefId : null,

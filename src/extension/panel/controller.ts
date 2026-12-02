@@ -146,7 +146,8 @@ export class PanelController {
               id,
               handle,
               preview,
-              () => options.trusted() && current(),
+              () =>
+                !this.closed && this.visible && options.trusted() && current(),
             ),
         })
       : null;
@@ -300,12 +301,15 @@ export class PanelController {
           'select-commits',
           'open-file',
         ].includes(kind))
-    )
+    ) {
       this.commitNavigation?.cancel();
+      this.details?.cancelOpen();
+    }
 
     try {
       const body = request.body;
 
+      if (body.kind === 'diagnostics') return;
       if (body.kind === 'trust' || body.kind === 'source-control') {
         await this.options.nativeAction?.(body.kind);
 
@@ -482,6 +486,7 @@ export class PanelController {
           break;
 
         case 'action':
+          this.details!.cancelOpen();
           await this.action(body.action, request);
           break;
         case 'worktrees':
@@ -522,6 +527,7 @@ export class PanelController {
     if (cancelNavigation) this.commitNavigation?.cancel();
     if (!current() || !(await this.setup()) || !current()) return;
     this.repository(id);
+    this.details?.cancelOpen();
     this.repositoryEpoch++;
     this.refreshRestore = null;
     if (this.session.repositoryId)
@@ -580,6 +586,7 @@ export class PanelController {
 
   async revealCommit(target: CommitJump, current = () => true): Promise<void> {
     if (!this.commitNavigation) throw unavailableNavigation();
+    if (current()) this.details?.cancelOpen();
     await this.commitNavigation.revealCommit(target, current);
   }
 
@@ -588,19 +595,22 @@ export class PanelController {
     request: PanelRequest,
   ): Promise<void> {
     const epoch = this.repositoryEpoch;
-    const current = queuedActionCurrent(action, this.session);
-    const prepared =
-      action.kind === 'update-branch'
-        ? this.actions!.prepareUpdate(action.refId)
+    const preparation = this.actions!.plan(action);
+    const current =
+      preparation.kind === 'review'
+        ? queuedActionCurrent(preparation.action, this.session)
         : undefined;
 
     await this.operations.run({
       repositoryId: request.repositoryId,
       requestId: request.requestId,
+      action: action.kind,
       description: describeLogAction(action),
       key: JSON.stringify(action),
-      independent: prepared !== undefined,
-      concurrent: prepared !== undefined,
+      independent: preparation.kind === 'captured',
+      concurrent:
+        preparation.kind === 'captured' &&
+        preparation.action.kind === 'update-branch',
       work: async (progress) => {
         if (
           this.closed ||
@@ -608,7 +618,7 @@ export class PanelController {
           epoch !== this.repositoryEpoch
         )
           return;
-        if (!prepared && !current())
+        if (current && !current())
           throw new Error(
             'The target of the queued action changed. Select it and try again.',
           );
@@ -635,7 +645,7 @@ export class PanelController {
             beginWrite: () => this.writes.begin(request.repositoryId),
             send: (body, requestId) => this.send(body, requestId),
           },
-          prepared,
+          preparation,
         );
       },
     });
@@ -666,7 +676,11 @@ export class PanelController {
   async setVisible(visible: boolean): Promise<void> {
     this.visible = visible;
     if (this.closed) return;
-    if (!visible) this.commitNavigation?.cancel();
+    if (!visible) {
+      this.commitNavigation?.cancel();
+      this.details?.cancelOpen();
+    }
+
     if (!visible && this.refreshTimer) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;

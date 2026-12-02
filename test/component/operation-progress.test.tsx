@@ -296,8 +296,9 @@ test('a running branch update spins its row while loaded history remains idle', 
   expect(container.querySelector('#status')).not.toBeVisible();
 });
 
-test('finishing the branch write hides cached tracking before a history query starts', () => {
+test('a finished branch write enables its menu as soon as fresh references arrive', () => {
   const { container, deliver } = loadedApp();
+  const branch = () => container.querySelector('[data-ref="refs/heads/main"]');
 
   deliver({
     kind: 'operation-progress',
@@ -332,6 +333,24 @@ test('finishing the branch write hides cached tracking before a history query st
   expect(screen.getByRole('status')).toHaveTextContent('Refreshing history…');
   expect(container.querySelector('#branches .codicon-loading')).toBeNull();
   expect(container.querySelector('[data-incoming]')).toBeNull();
+  expect(branch()).toHaveAttribute(
+    'data-vscode-context',
+    expect.stringContaining('"logOperationBusy":true'),
+  );
+
+  deliver({
+    kind: 'references',
+    repository,
+    references: history.page.refs ?? [],
+  });
+  expect(branch()).toHaveAttribute(
+    'data-vscode-context',
+    expect.stringContaining('"logOperationBusy":false'),
+  );
+  expect(container.querySelector('#history-pane')).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
 
   deliver(history);
   expect(container.querySelector('#history-pane')).toHaveAttribute(
@@ -339,6 +358,52 @@ test('finishing the branch write hides cached tracking before a history query st
     'false',
   );
   expect(container.querySelector('#status')).not.toBeVisible();
+});
+
+test('a newly checked-out branch is marked current while references and history reload', () => {
+  const { container, deliver } = loadedApp();
+  const row = (name: string) =>
+    container.querySelector(`[data-ref="refs/heads/${name}"]`);
+  const checkout = { ...repository, branch: 'feature/new-branch' };
+
+  expect(row('main')).toHaveAttribute('data-current', 'true');
+  deliver({
+    kind: 'loading',
+    repository: checkout,
+    preserve: true,
+    scope: { kind: 'head' },
+    text: '',
+  });
+  expect(row('main')).not.toHaveAttribute('data-current');
+  expect(row(checkout.branch)).toHaveAttribute('data-current', 'true');
+  expect(row(checkout.branch)).toHaveAttribute(
+    'data-vscode-context',
+    expect.stringContaining('"logOperationBusy":true'),
+  );
+  expect(container.querySelector('#history-pane')).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+
+  deliver({
+    kind: 'references',
+    repository: checkout,
+    references: [
+      ...history.page.refs!,
+      {
+        id: `refs/heads/${checkout.branch}`,
+        name: checkout.branch,
+        sha: checkout.headSha,
+        kind: 'local',
+        remote: null,
+      },
+    ],
+  });
+  expect(row(checkout.branch)).toHaveAttribute('data-current', 'true');
+  expect(row(checkout.branch)).toHaveAttribute(
+    'data-vscode-context',
+    expect.stringContaining('"logOperationBusy":false'),
+  );
 });
 
 for (const outcome of ['updated', 'unchanged', 'unavailable'] as const)

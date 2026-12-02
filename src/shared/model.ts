@@ -218,9 +218,10 @@ export interface ScrollAnchor {
   sha: string;
   offset: number;
 }
+export type PanelView = 'log' | 'worktrees' | 'debug';
 export interface RestorableView {
   repositoryId: string | null;
-  activeView: 'log' | 'worktrees';
+  activeView: PanelView;
   scope: Scope;
   text: string;
   selectedRefId: string | null;

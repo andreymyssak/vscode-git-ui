@@ -52,6 +52,7 @@ test('Source Control keeps only the loading line visible without shifting conten
   const status = page.getByRole('status', { name: 'Source Control activity' });
   const files = page.getByRole('tree', { name: 'Changes', exact: true });
   const message = page.getByRole('textbox', { name: 'Commit message' });
+  const commit = page.getByRole('button', { name: /^Commit to / });
 
   await expect(root).toBeVisible();
   await expect(files).toBeVisible();
@@ -75,7 +76,13 @@ test('Source Control keeps only the loading line visible without shifting conten
             state: {
               ...state,
               busy: title !== 'Loading last commit…',
-              activity: { repositoryId: 'repo', title },
+              activity: {
+                repositoryId: 'repo',
+                title,
+                ...(title === 'Committing checked files…' && {
+                  kind: 'commit',
+                }),
+              },
             },
           },
         }),
@@ -89,6 +96,11 @@ test('Source Control keeps only the loading line visible without shifting conten
     );
     expect(await files.boundingBox()).toEqual(fileBounds);
     expect(await message.boundingBox()).toEqual(messageBounds);
+    if (title === 'Committing checked files…') {
+      await expect(commit).toHaveAttribute('aria-busy', 'true');
+      await expect(commit).toBeDisabled();
+      await expect(commit.locator('.codicon-loading')).toBeVisible();
+    } else await expect(commit.locator('.codicon-loading')).toHaveCount(0);
   }
 
   await page.screenshot({

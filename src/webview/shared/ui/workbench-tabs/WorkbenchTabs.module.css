@@ -1,0 +1,87 @@
+.bar [role='tab'] {
+  border: 1px solid transparent;
+  border-bottom-width: 2px;
+  border-radius: 0;
+  color: var(
+    --vscode-panelTitle-inactiveForeground,
+    var(--vscode-descriptionForeground, #aaa)
+  );
+}
+
+.bar [role='tab'][aria-selected='true'] {
+  border-bottom-color: var(
+    --vscode-panelTitle-activeBorder,
+    var(--vscode-focusBorder, #007fd4)
+  );
+  color: var(
+    --vscode-panelTitle-activeForeground,
+    var(--vscode-foreground, #ccc)
+  );
+}
+
+:global(body[data-tab-style='connected']) .bar {
+  --git-ui-tab-border: var(
+    --vscode-panelTitle-connectedTabsBorder,
+    var(--vscode-modernPanel-border, var(--vscode-panel-border, #454545))
+  );
+  --git-ui-active-tab-fill: var(
+    --git-ui-tab-surface,
+    var(--vscode-panel-background, var(--vscode-editor-background, #181818))
+  );
+
+  min-height: 33px;
+  background: var(
+    --vscode-editorGroupHeader-connectedTabsBackground,
+    var(--vscode-editorGroupHeader-tabsBackground, transparent)
+  );
+  border-bottom-color: var(--git-ui-tab-border);
+}
+
+:global(body[data-tab-style='connected']) .bar [role='tab'] {
+  border-bottom-width: 1px;
+}
+
+:global(body[data-tab-style='connected'])
+  .bar
+  [role='tab'][aria-selected='true'] {
+  position: relative;
+  border-color: var(--vscode-contrastActiveBorder, var(--git-ui-tab-border));
+  border-bottom-color: var(--git-ui-active-tab-fill);
+  border-radius: 7px 7px 0 0;
+  background: var(--git-ui-active-tab-fill);
+  box-shadow: 0 1px 0 var(--git-ui-active-tab-fill);
+}
+
+:global(body[data-tab-style='pill']) .bar {
+  min-height: 33px;
+}
+
+:global(body[data-tab-style='pill']) .bar [role='tab'] {
+  border-width: 1px;
+  border-radius: 5px;
+}
+
+:global(body[data-tab-style='pill']) .bar [role='tab'][aria-selected='true'] {
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+  background: var(
+    --vscode-modernTab-activeBackground,
+    var(--vscode-list-inactiveSelectionBackground, #37373d)
+  );
+  color: var(
+    --vscode-modernTab-activeForeground,
+    var(--vscode-panelTitle-activeForeground, #ccc)
+  );
+}
+
+:global(body:is([data-tab-style='connected'], [data-tab-style='pill']))
+  .bar
+  [role='tab'][aria-selected='false']:hover {
+  background: var(
+    --vscode-modernTab-hoverBackground,
+    var(--vscode-toolbar-hoverBackground, #333)
+  );
+  color: var(
+    --vscode-modernTab-hoverForeground,
+    var(--vscode-foreground, #ccc)
+  );
+}

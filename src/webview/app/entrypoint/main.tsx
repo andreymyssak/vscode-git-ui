@@ -16,6 +16,10 @@ const mount = document.getElementById('app');
 if (!mount)
   throw new Error(`${extensionIdentity.displayName} root is unavailable.`);
 const bridge = getVsCodeBridge();
+const stopTabStyle = bridge.subscribe(({ body }) => {
+  if (body.kind === 'workbench-tab-style')
+    document.body.dataset.tabStyle = body.style;
+});
 const root = createRoot(mount);
 const sourceControlBridge =
   document.body.dataset.view === 'source-control'
@@ -35,6 +39,7 @@ function teardown(event: PageTransitionEvent) {
   if (event.persisted) return;
   window.removeEventListener('pagehide', teardown);
   root.unmount();
+  stopTabStyle();
   bridge.dispose();
   sourceControlBridge?.dispose();
 }

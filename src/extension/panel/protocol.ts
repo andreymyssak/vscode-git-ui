@@ -282,6 +282,13 @@ function isRequestBody(value: unknown): value is RequestBody {
     case 'source-control':
     case 'trust':
       return keys(value, ['kind']);
+    case 'diagnostics':
+      return (
+        keys(value, ['kind', 'mode']) &&
+        (value.mode === 'subscribe' ||
+          value.mode === 'unsubscribe' ||
+          value.mode === 'copy')
+      );
     case 'worktrees':
       return (
         keys(value, ['kind']) ||

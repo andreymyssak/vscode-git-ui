@@ -62,8 +62,12 @@ export async function verifySquash(
       throw new Error(
         'Expected the combined commit and all retained descendants.',
       );
-    const combined = await readCommit(cli, id, range[0]!);
-    const head = await readCommit(cli, id, replacementSha);
+    const combinedSha = range[0]!;
+    const combined = await readCommit(cli, id, combinedSha);
+    const head =
+      combinedSha === replacementSha
+        ? combined
+        : await readCommit(cli, id, replacementSha);
 
     if (
       combined.parents.length !== 1 ||
@@ -74,7 +78,7 @@ export async function verifySquash(
       throw new Error(
         'The replacement tree differs from the former HEAD tree.',
       );
-    replacementSha = range[0]!;
+    replacementSha = combinedSha;
 
     return replacementSha;
   } catch (error) {

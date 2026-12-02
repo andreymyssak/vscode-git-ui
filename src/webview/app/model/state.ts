@@ -12,6 +12,7 @@ import type {
   HistoryAnnotations,
   HistoryFilters,
   HistoryPresentation,
+  PanelView,
   Reference,
   RepositoryInfo,
   Scope,
@@ -55,7 +56,7 @@ export interface ViewState {
   presentation: HistoryPresentation;
   annotations: HistoryAnnotations;
   hashColumnWidth: number;
-  activeView: 'log' | 'worktrees';
+  activeView: PanelView;
   scrollTop: number;
   paneWidths: [number, number];
   branchesCollapsed: boolean;
@@ -78,7 +79,7 @@ export type ViewEvent =
       gesture?: CommitGesture;
       scrollTop?: number;
     }
-  | { kind: 'view'; view: 'log' | 'worktrees' };
+  | { kind: 'view'; view: PanelView };
 export function initialView(): ViewState {
   return {
     repository: null,
@@ -120,6 +121,21 @@ export function initialView(): ViewState {
     branchesCollapsed: false,
     historyColumnWidths: null,
   };
+}
+
+function referencesWithCheckout(
+  refs: Reference[],
+  { branch, headSha }: RepositoryInfo,
+): Reference[] {
+  if (!branch || !headSha) return refs;
+  const id = `refs/heads/${branch}`;
+
+  if (refs.some((ref) => ref.id === id)) return refs;
+
+  return [
+    ...refs,
+    { id, name: branch, kind: 'local', sha: headSha, remote: null },
+  ];
 }
 
 export function reduceView(state: ViewState, event: ViewEvent): ViewState {
@@ -255,11 +271,11 @@ export function reduceView(state: ViewState, event: ViewEvent): ViewState {
         return state;
       switch (body.kind) {
         case 'loading': {
-          const preserveSelection =
-            body.preserve && body.repository.id === state.repository?.id;
+          const sameRepository = body.repository.id === state.repository?.id;
+          const preserveSelection = body.preserve && sameRepository;
 
           return {
-            ...(body.repository.id === state.repository?.id
+            ...(sameRepository
               ? state
               : {
                   ...initialView(),
@@ -273,14 +289,17 @@ export function reduceView(state: ViewState, event: ViewEvent): ViewState {
                 }),
             repositories: state.repositories,
             repository: body.repository,
+            // The native checkout is known while the full ref list is still loading.
+            refs: sameRepository
+              ? referencesWithCheckout(state.refs, body.repository)
+              : [],
             scope: body.scope,
             text: body.text,
             filters: normalizeHistoryFilters(body.filters),
             generation,
             loading: true,
             worktreesLoading:
-              generation === state.generation &&
-              body.repository.id === state.repository?.id
+              generation === state.generation && sameRepository
                 ? state.worktreesLoading
                 : false,
             referencesReady: false,
@@ -525,6 +544,9 @@ export function reduceView(state: ViewState, event: ViewEvent): ViewState {
         case 'operation':
           return state;
         case 'file-icon-theme':
+        case 'diagnostics':
+        case 'diagnostics-copy':
+        case 'workbench-tab-style':
         case 'filters':
           return state;
         default: {

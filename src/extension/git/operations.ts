@@ -5,6 +5,7 @@ import type {
   OperationResult,
   Reference,
 } from '../../shared/model';
+import { diagnostics } from '../diagnostics';
 import { isReadCancellation, readWithCancellation } from '../read-cancellation';
 import type { GitApiAccess } from './api';
 import { deleteBranch, deleteBranches } from './branch-deletion';
@@ -53,6 +54,17 @@ export interface OperationDialogs extends UpdateBranchDialogs {
     | null
   >;
 }
+// These native operations already refresh VS Code Git before reporting success.
+const nativeStatusActions = new Set<GitAction['kind']>([
+  'checkout',
+  'create-branch',
+  'create-branch-checkout',
+  'branch-from-commit',
+  'tag-from-commit',
+  'merge-branch',
+  'rebase-branch',
+]);
+
 export function createOperations(
   access: GitApiAccess,
   cli: Pick<GitCli, 'run'>,
@@ -493,15 +505,17 @@ export function createOperations(
             }
           }
 
-          try {
-            await access.repository(id).status();
-          } catch {
-            message = [
-              message,
-              `${extensionIdentity.displayName} could not refresh. Use Refresh to reload it.`,
-            ]
-              .filter(Boolean)
-              .join(' ');
+          if (backend === 'cli' || !nativeStatusActions.has(action.kind)) {
+            try {
+              await access.repository(id).status();
+            } catch {
+              message = [
+                message,
+                `${extensionIdentity.displayName} could not refresh. Use Refresh to reload it.`,
+              ]
+                .filter(Boolean)
+                .join(' ');
+            }
           }
 
           return {
@@ -521,6 +535,14 @@ export function createOperations(
             };
           if (context && isReadCancellation(error, context))
             return { kind: 'cancelled', backend: null };
+          diagnostics.record('operation.failed', {
+            area: 'log',
+            repositoryId: id,
+            action: action.kind,
+            backend,
+            outcome: 'error',
+            error,
+          });
           if (action.kind === 'delete-worktrees')
             return {
               kind: 'error',

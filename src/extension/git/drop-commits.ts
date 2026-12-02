@@ -28,7 +28,6 @@ export async function dropCommits(
     access.repository(id);
   };
 
-  await preflight();
   // A complete suffix requires no replay. --keep refuses to overwrite local edits.
   await cli.run(
     id,

@@ -1,3 +1,4 @@
+import { DiagnosticsPage } from '@webview/pages/diagnostics';
 import { LogPage } from '@webview/pages/log';
 import { WorktreesPage } from '@webview/pages/worktrees';
 import type { BrowserBridge } from '@webview/shared/api';
@@ -35,6 +36,15 @@ export function App({ bridge }: { bridge: BrowserBridge }) {
           hidden={activeView !== 'worktrees'}
         >
           <WorktreesPanel controller={controller} />
+        </div>
+        <div
+          id="debug-panel"
+          role="tabpanel"
+          aria-labelledby="debug-tab"
+          className={styles.page}
+          hidden={activeView !== 'debug'}
+        >
+          {activeView === 'debug' && <DiagnosticsPage bridge={bridge} />}
         </div>
       </div>
     </FileIconThemeProvider>

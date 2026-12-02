@@ -4,12 +4,12 @@ import type { SquashFixture } from './squash-repository';
 export function configureBranchRepository(fixture: SquashFixture) {
   const repository = fixture.access.repository('fixture');
 
-  repository.getRefs = async () =>
+  repository.getRefs = async ({ pattern }) =>
     (
       await fixture.runGit([
         'for-each-ref',
         '--format=%(refname) %(objectname)',
-        'refs/heads',
+        ...[pattern ?? 'refs/heads'].flat(),
       ])
     )
       .trim()

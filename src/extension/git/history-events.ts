@@ -50,6 +50,8 @@ export function historyChangeFilter(
   let pending: Promise<void> | null = null;
   let dirty = true;
   let active = true;
+  let branch = repository.state.HEAD?.name;
+  let checkoutNotified = false;
   const schedule = () => {
     if (pending || !active) return;
     pending = Promise.resolve()
@@ -60,10 +62,12 @@ export function historyChangeFilter(
 
           if (!active) return;
           const notify =
+            !checkoutNotified &&
             previous !== undefined &&
             (previous === null || current === null || previous !== current);
 
           previous = current;
+          if (!dirty) checkoutNotified = false;
           if (notify) changed();
         }
       })
@@ -85,6 +89,14 @@ export function historyChangeFilter(
       if (active) {
         dirty = true;
         schedule();
+        const current = repository.state.HEAD?.name;
+
+        if (current !== branch) {
+          branch = current;
+          // Start the checkout refresh before scanning refs. History still waits for settlement.
+          checkoutNotified = true;
+          changed();
+        }
       }
 
       return settled();

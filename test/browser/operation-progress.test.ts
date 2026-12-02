@@ -219,21 +219,21 @@ test('deletion removes the branch while the graph is still refreshing', async ({
   await expect(page.locator('#fetch')).toBeEnabled();
 });
 
-test('checkout updates branch names and current checkout before the graph arrives', async ({
+test('checkout moves the current marker before references and history arrive', async ({
   page,
 }) => {
   await page.goto('/');
   const count = await page.locator('[data-commit-row]').count();
 
-  await page.evaluate(() => {
-    const repository = {
-      id: 'one',
-      label: 'Example',
-      rootUri: 'file:///example',
-      branch: 'new-branch',
-      headSha: '1'.padStart(40, '0'),
-    };
+  const repository = {
+    id: 'one',
+    label: 'Example',
+    rootUri: 'file:///example',
+    branch: 'new-branch',
+    headSha: '1'.padStart(40, '0'),
+  };
 
+  await page.evaluate((repository) => {
     window.__deliver({
       requestId: 'create',
       repositoryId: 'one',
@@ -259,6 +259,12 @@ test('checkout updates branch names and current checkout before the graph arrive
         text: '',
       },
     });
+  }, repository);
+  const current = page.locator('[data-current="true"] [data-reference-name]');
+
+  await expect(current).toHaveText('new-branch');
+  await expect(current).toBeVisible();
+  await page.evaluate((repository) => {
     window.__deliver({
       requestId: 'refresh',
       repositoryId: 'one',
@@ -275,10 +281,8 @@ test('checkout updates branch names and current checkout before the graph arrive
         })),
       },
     });
-  });
-  await expect(
-    page.locator('[data-current="true"] [data-reference-name]'),
-  ).toHaveText('new-branch');
+  }, repository);
+  await expect(current).toHaveText('new-branch');
   await expect(page.locator('#scope')).toHaveText('new-branch');
   await expect(page.locator('[data-commit-row]')).toHaveCount(count);
   await expect(page.locator('[data-commit-row]').first()).toContainText(

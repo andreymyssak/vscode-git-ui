@@ -139,3 +139,18 @@ test('forged filter shapes are rejected before repository access', () => {
     ).toBe(null);
   }
 });
+test('diagnostics requests accept only the supported modes and no caller text', () => {
+  for (const mode of ['subscribe', 'unsubscribe', 'copy'])
+    expect(parseRequest(request({ kind: 'diagnostics', mode }))?.body).toEqual({
+      kind: 'diagnostics',
+      mode,
+    });
+  expect(
+    parseRequest(request({ kind: 'diagnostics', mode: 'send' })),
+  ).toBeNull();
+  expect(
+    parseRequest(
+      request({ kind: 'diagnostics', mode: 'copy', text: 'injected' }),
+    ),
+  ).toBeNull();
+});

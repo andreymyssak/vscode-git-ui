@@ -8,6 +8,7 @@ import * as vscode from 'vscode';
 
 import { getGitApi } from '../../src/extension/git/api';
 import { sourceControlCommandId } from '../../src/shared/extension-identity';
+import { captureNativeActionFailure } from '../fixtures/native-action-diagnostic';
 import type { Fixture } from '../fixtures/repository';
 import { createFixture } from '../fixtures/repository';
 import { observeReveal } from '../fixtures/reveal-diagnostic';
@@ -123,6 +124,10 @@ describe('combined Commit and Stash view', () => {
         name: 'Amend last commit',
       });
       const message = frame.getByRole('textbox', { name: 'Commit message' });
+      const commit = frame.getByRole('button', {
+        name: /^Amend Commit(?: on |$)/,
+        exact: true,
+      });
 
       await expect(root).toHaveCount(0);
       await expect(frame.getByText('No changes.')).toBeVisible();
@@ -130,12 +135,7 @@ describe('combined Commit and Stash view', () => {
       await expect(amend).toBeEnabled();
       await amend.press('Space');
       await mutation(message).toHaveValue('Initial');
-      await expect(
-        frame.getByRole('button', {
-          name: /^Amend Commit(?: on |$)/,
-          exact: true,
-        }),
-      ).toBeEnabled();
+      await expect(commit).toBeEnabled();
       await amend.press('Space');
       await mutation(message).toHaveValue('New draft');
       await expect(amend).toBeEnabled();
@@ -144,10 +144,18 @@ describe('combined Commit and Stash view', () => {
       const revised = 'Revised subject\n\nFull body\nSecond body line';
 
       await message.fill(revised);
-      await activate(frame, /^Amend Commit(?: on |$)/);
-      await mutation
-        .poll(() => fixture.runGit(['show', '-s', '--format=%B', 'HEAD']))
-        .toBe(`${revised}\n\n`);
+      try {
+        // Keyboard activation avoids native window activation consuming the click.
+        await expect(commit).toBeEnabled();
+        await commit.press('Enter');
+        await mutation
+          .poll(() => fixture.runGit(['show', '-s', '--format=%B', 'HEAD']))
+          .toBe(`${revised}\n\n`);
+      } catch (error) {
+        await captureNativeActionFailure({ frame, name: 'native-amend' });
+        throw error;
+      }
+
       await settled(frame);
       assert.notEqual(await fixture.runGit(['rev-parse', 'HEAD']), previous);
       assert.equal(await fixture.runGit(['rev-parse', 'HEAD^{tree}']), tree);

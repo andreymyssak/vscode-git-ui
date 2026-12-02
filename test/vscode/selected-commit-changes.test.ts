@@ -42,29 +42,40 @@ describe('native selected commit changes', () => {
     await expect(row).toHaveAttribute('aria-selected', 'true');
   }
 
-  async function waitForPreview(path: string) {
+  async function waitForPreview(path: string, diagnosticName: string) {
     const access = await getGitApi();
     const sha = (await fixture.runGit(['rev-parse', 'source'])).trim();
-    const modified = access.api.toGitUri(
-      vscode.Uri.joinPath(access.repository(id).rootUri, path),
-      sha,
-    );
+    const modified = access.api
+      .toGitUri(vscode.Uri.joinPath(access.repository(id).rootUri, path), sha)
+      .toString();
 
     // The first selection starts an asynchronous native diff preview. Opening
     // the context menu before that editor takes focus lets it dismiss the menu.
-    await mutation
-      .poll(() => {
-        const editor = vscode.window.activeTextEditor;
+    try {
+      await mutation
+        .poll(() => {
+          const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+          const editor = vscode.window.visibleTextEditors.find(
+            ({ document }) => document.uri.toString() === modified,
+          );
 
-        return (
-          editor?.document.uri.toString() === modified.toString() &&
-          editor.document.getText() === `source ${path}\n`
-        );
-      })
-      .toBe(true);
-    await expect(
-      workbench.locator('.monaco-diff-editor .monaco-editor.focused'),
-    ).toBeVisible();
+          return {
+            modified:
+              input instanceof vscode.TabInputTextDiff
+                ? input.modified.toString()
+                : null,
+            contents: editor?.document.getText() ?? null,
+          };
+        })
+        .toEqual({ modified, contents: `source ${path}\n` });
+      // Both sides of the diff can hold Monaco focus.
+      await expect(
+        workbench.locator('.monaco-diff-editor .monaco-editor.focused'),
+      ).toBeVisible();
+    } catch (error) {
+      await captureNativeActionFailure({ frame, name: diagnosticName });
+      throw error;
+    }
   }
 
   beforeEach(async () => {
@@ -134,7 +145,7 @@ describe('native selected commit changes', () => {
       frame.getByRole('treeitem', { name: `Modified · ${name}`, exact: true });
 
     await row('a.txt').click();
-    await waitForPreview('a.txt');
+    await waitForPreview('a.txt', 'selected-commit-cherry-pick-preview');
     await row('c.txt').click({ modifiers: ['Shift'] });
     await row('b.txt').click({
       modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'],
@@ -206,7 +217,7 @@ describe('native selected commit changes', () => {
       frame.getByRole('treeitem', { name: `Modified · ${name}`, exact: true });
 
     await row('a.txt').click();
-    await waitForPreview('a.txt');
+    await waitForPreview('a.txt', 'selected-commit-revert-preview');
     await row('c.txt').click({ modifiers: ['Shift'] });
     await row('b.txt').click({
       modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'],

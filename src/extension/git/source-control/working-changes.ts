@@ -17,10 +17,7 @@ export function originalEntryAtHead(
   return entry?.head === head ? entry.present : undefined;
 }
 
-async function readChangesWithHead(
-  cli: GitCli,
-  id: string,
-): Promise<WorkingFile[]> {
+export async function readWorkingSnapshot(cli: GitCli, id: string) {
   const output = await cli.run(id, [
     'status',
     '--porcelain=v2',
@@ -31,7 +28,8 @@ async function readChangesWithHead(
   ]);
   const entries = output.split('\0');
   const files: WorkingFile[] = [];
-  let head: string | null = null;
+  let head: string | null | undefined;
+  let branch: string | undefined;
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -41,8 +39,9 @@ async function readChangesWithHead(
       if (entry.startsWith('# branch.oid ')) {
         const oid = entry.slice('# branch.oid '.length);
 
-        if (oid !== '(initial)') head = oid;
-      }
+        head = oid === '(initial)' ? null : oid;
+      } else if (entry.startsWith('# branch.head '))
+        branch = entry.slice('# branch.head '.length);
 
       continue;
     }
@@ -85,7 +84,14 @@ async function readChangesWithHead(
     files.push(file);
   }
 
-  return files;
+  if (
+    head === undefined ||
+    (head !== null && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) ||
+    !branch
+  )
+    throw new Error('Invalid Git status checkout response.');
+
+  return { files, head, branch };
 }
 
 export async function readWorkingChanges(
@@ -93,7 +99,7 @@ export async function readWorkingChanges(
   id: string,
   { captureHead = false } = {},
 ): Promise<WorkingFile[]> {
-  if (captureHead) return readChangesWithHead(cli, id);
+  if (captureHead) return (await readWorkingSnapshot(cli, id)).files;
   const output = await cli.run(id, [
     'status',
     '--porcelain=v1',

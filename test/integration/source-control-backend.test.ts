@@ -3,12 +3,21 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { assert, expect, onTestFinished, test, vi } from 'vitest';
+import * as vscode from 'vscode';
 
-import type { GitApiAccess, GitRepository } from '../../src/extension/git/api';
+import { sourceControlInput } from '../../src/extension/changes/prompts';
+import type {
+  GitApiAccess,
+  GitRef,
+  GitRepository,
+} from '../../src/extension/git/api';
 import { GitCli } from '../../src/extension/git/cli';
 import { withRepositoryOperation } from '../../src/extension/git/repository-operations';
 import { createSourceControlBackend } from '../../src/extension/git/source-control/index';
+import { SourceControlModel } from '../../src/extension/source-control/model';
+import { runRepositoryAction } from '../../src/extension/source-control/repository-action';
 import type { RepositoryInfo } from '../../src/shared/model';
+import { deferred } from '../fixtures/deferred';
 import {
   createSquashFixture,
   squashAccess,
@@ -23,9 +32,22 @@ vi.mock('../../src/extension/git/api', () => ({
     return host.access;
   },
 }));
-vi.mock('vscode', () => ({}));
+vi.mock('vscode', () => ({
+  commands: { executeCommand: vi.fn(async () => undefined) },
+  Uri: {
+    joinPath: (root: { fsPath: string }, ...segments: string[]) => ({
+      fsPath: join(root.fsPath, ...segments),
+    }),
+  },
+  workspace: { textDocuments: [] },
+  window: { showInformationMessage: vi.fn(async () => undefined) },
+}));
 
-async function fixture() {
+async function fixture(options?: {
+  head(sha: string): GitRef;
+  push?: GitRepository['push'];
+  remotes?: GitRepository['state']['remotes'];
+}) {
   const f = await createSquashFixture();
   const repository = f.access.repository('fixture');
   const listeners = new Set<(repository: GitRepository) => void>();
@@ -67,10 +89,34 @@ async function fixture() {
       if (!available) throw new Error('Repository closed');
 
       // VS Code creates a new public API wrapper for each lookup and event.
-      return { ...f.access.repository(id) };
+      return {
+        ...f.access.repository(id),
+        ...(options && {
+          state: {
+            ...repository.state,
+            get HEAD() {
+              return options.head(f.c);
+            },
+            remotes: options.remotes ?? [],
+          },
+        }),
+        ...(options?.push && { push: options.push }),
+        add: async (paths) => {
+          await f.runGit(['add', '-A', '--', ...paths]);
+        },
+        status: async () => {
+          await f.runGit(['status', '--porcelain=v1']);
+        },
+      };
     },
   };
   const backend = await createSourceControlBackend();
+  const model = new SourceControlModel({
+    get: () => undefined,
+    update: async () => {},
+  });
+
+  model.updateRepositories([info]);
 
   onTestFinished(async () => {
     backend.dispose();
@@ -80,6 +126,12 @@ async function fixture() {
   return {
     ...f,
     backend,
+    push: () =>
+      runRepositoryAction({
+        runtime: backend,
+        model,
+        request: { kind: 'push', repositoryId: info.id },
+      }),
     listeners,
     opened,
     closeAndReopen() {
@@ -93,6 +145,237 @@ async function fixture() {
     },
   };
 }
+
+test('native Publish does not hold the shared Git lock while waiting for input', async () => {
+  const inspected = deferred<void>();
+  const f = await fixture({
+    head(sha) {
+      inspected.resolve();
+
+      return { type: 0, name: 'main', commit: sha };
+    },
+  });
+  const linked = join(f.directory, 'linked');
+
+  await f.runGit(['worktree', 'add', '-b', 'linked', linked, f.c]);
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const input = sourceControlInput(() => {
+    entered.resolve();
+
+    return release.promise;
+  });
+
+  await entered.promise;
+  const publish = f.push();
+
+  await inspected.promise;
+  const linkedWrite = vi.fn(async () => {});
+  const access = squashAccess(linked);
+  const operation = withRepositoryOperation(
+    new GitCli({ ...access, repository: () => access.repository('fixture') }),
+    'linked',
+    linkedWrite,
+  );
+
+  vi.mocked(vscode.commands.executeCommand).mockClear();
+  try {
+    await vi.waitFor(() => expect(linkedWrite).toHaveBeenCalledOnce());
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await Promise.all([operation, publish, input]);
+  }
+
+  expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+    'git.push',
+    expect.objectContaining({ fsPath: f.root }),
+  );
+});
+
+test.each([
+  { advances: false, distinctPushUrl: false, verified: false },
+  { advances: true, distinctPushUrl: false, verified: true },
+  { advances: true, distinctPushUrl: true, verified: false },
+])(
+  'tracked Push reports only verified results when tracking advances: $advances, separate URL: $distinctPushUrl',
+  async ({ advances, distinctPushUrl, verified }) => {
+    let pushed = false;
+    const nativePush = vi.fn(async () => {
+      pushed = true;
+    });
+    const f = await fixture({
+      head: (sha) => ({
+        type: 0,
+        name: 'main',
+        commit: sha,
+        upstream: {
+          remote: 'origin',
+          name: 'main',
+          commit: advances && !pushed ? 'a'.repeat(40) : sha,
+        },
+      }),
+      remotes: [
+        {
+          name: 'origin',
+          fetchUrl: 'https://example.test/remote.git',
+          pushUrl: distinctPushUrl
+            ? 'https://example.test/fork.git'
+            : 'https://example.test/remote.git',
+        },
+      ],
+      push: nativePush,
+    });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const input = sourceControlInput(() => {
+      entered.resolve();
+
+      return release.promise;
+    });
+
+    await entered.promise;
+    vi.mocked(vscode.window.showInformationMessage).mockClear();
+    const write = f.push();
+
+    try {
+      await vi.waitFor(() =>
+        expect(nativePush).toHaveBeenCalledWith(
+          'origin',
+          'refs/heads/main:refs/heads/main',
+        ),
+      );
+      await expect(write).resolves.toBe(verified ? undefined : 'unverified');
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
+        verified
+          ? 'Pushed "main" to "origin/main".'
+          : 'Push finished for "main". Check Git Output to verify "origin/main".',
+        'Dismiss',
+      );
+    } finally {
+      release.resolve();
+      await Promise.all([input, write]);
+    }
+  },
+);
+
+test('prepared Stage reads the checkout with status during preparation', async () => {
+  const f = await fixture();
+
+  await writeFile(join(f.root, 'sample.txt'), 'selected\n');
+  const files = await f.backend.workingChanges('fixture');
+  const trace = join(f.directory, 'stage-trace.jsonl');
+
+  vi.stubEnv('GIT_TRACE2_EVENT', trace);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const prepared = await f.backend.prepareFileAction({
+    id: 'fixture',
+    files,
+    kind: 'stage-files',
+  });
+
+  await prepared.write({ beforeWrite() {} });
+  expect(await f.runGit(['show', ':sample.txt'])).toBe('selected\n');
+  const starts = (await readFile(trace, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line): { event: string; argv?: string[] } => JSON.parse(line))
+    .filter(({ event }) => event === 'start')
+    .map(({ argv }) => argv?.slice(1));
+
+  expect(starts.filter((args) => args?.[0] === 'status')).toEqual([
+    expect.arrayContaining(['--porcelain=v2', '--branch']),
+    expect.arrayContaining(['--porcelain=v1']),
+  ]);
+  expect(starts.filter((args) => args?.[0] === 'ls-files')).toHaveLength(3);
+  expect(starts.filter((args) => args?.includes('HEAD'))).toHaveLength(2);
+});
+
+test('prepared Stage distinguishes a branch named (detached) from detached HEAD', async () => {
+  const f = await fixture();
+
+  await f.runGit(['switch', '-c', '(detached)']);
+  await writeFile(join(f.root, 'sample.txt'), 'selected\n');
+  const prepared = await f.backend.prepareFileAction({
+    id: 'fixture',
+    files: await f.backend.workingChanges('fixture'),
+    kind: 'stage-files',
+  });
+
+  await f.runGit(['switch', '--detach', f.c]);
+
+  await expect(prepared.write({ beforeWrite() {} })).rejects.toThrow(
+    /checked-out branch/,
+  );
+  expect(await f.runGit(['diff', '--cached', '--name-only'])).toBe('');
+});
+
+test('prepared Stage rejects a changed index entry with the same status', async () => {
+  const f = await fixture();
+
+  await writeFile(join(f.root, 'sample.txt'), 'staged\n');
+  await f.runGit(['add', 'sample.txt']);
+  await writeFile(join(f.root, 'sample.txt'), 'working\n');
+  const files = await f.backend.workingChanges('fixture');
+  const prepared = await f.backend.prepareFileAction({
+    id: 'fixture',
+    files,
+    kind: 'stage-files',
+  });
+  const blob = (await f.runGit(['rev-parse', `${f.b}:sample.txt`])).trim();
+
+  await f.runGit(['update-index', '--cacheinfo', `100644,${blob},sample.txt`]);
+  expect(await f.backend.workingChanges('fixture')).toEqual(files);
+  await expect(prepared.write({ beforeWrite() {} })).rejects.toThrow(
+    /staged files changed/,
+  );
+  expect(await f.runGit(['show', ':sample.txt'])).toBe('B\n');
+});
+
+test('prepared Stage detects an unborn branch switch when a ref is named HEAD', async () => {
+  const f = await fixture();
+
+  await f.runGit(['update-ref', 'refs/heads/HEAD', f.c]);
+  await f.runGit(['switch', '--orphan', 'first']);
+  await writeFile(join(f.root, 'new.txt'), 'untracked\n');
+  const prepared = await f.backend.prepareFileAction({
+    id: 'fixture',
+    files: (await f.backend.workingChanges('fixture')).filter(
+      (file) => file.path === 'new.txt',
+    ),
+    kind: 'stage-files',
+  });
+
+  await f.runGit(['symbolic-ref', 'HEAD', 'refs/heads/second']);
+  await expect(prepared.write({ beforeWrite() {} })).rejects.toThrow(
+    /checked-out branch/,
+  );
+  expect(await f.runGit(['ls-files'])).toBe('');
+});
+
+test('prepared Unstage uses the unborn checkout even when another ref is named HEAD', async () => {
+  const f = await fixture();
+  const path = 'literal [file].txt';
+
+  await f.runGit(['update-ref', 'refs/heads/HEAD', f.c]);
+  await f.runGit(['switch', '--orphan', 'first']);
+  await writeFile(join(f.root, path), 'staged\n');
+  await f.runGit(['--literal-pathspecs', 'add', '--', path]);
+  const prepared = await f.backend.prepareFileAction({
+    id: 'fixture',
+    files: (await f.backend.workingChanges('fixture')).filter(
+      (file) => file.path === path,
+    ),
+    kind: 'unstage-files',
+  });
+
+  await prepared.write({ beforeWrite() {} });
+
+  expect(await f.runGit(['ls-files'])).toBe('');
+  expect(await readFile(join(f.root, path), 'utf8')).toBe('staged\n');
+});
 
 test.each(['commit', 'stash'] as const)(
   'backend %s preserves unchecked staging and working content',

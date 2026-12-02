@@ -68,6 +68,37 @@ test('a burst of unchanged status events shares one fresh reference snapshot', a
   expect(reads).toBe(2);
 });
 
+test('a checkout invalidates immediately and settles its references without a second notification', async () => {
+  const main = { type: 0 as const, name: 'main', commit: 'a'.repeat(40) };
+  const feature = { ...main, name: 'feature' };
+  const state = { HEAD: main, worktrees: [], remotes: [] };
+  const references = deferred<GitRef[]>();
+  let changes = 0;
+  const observation = historyChangeFilter(
+    {
+      state,
+      getRefs: () =>
+        state.HEAD === main ? Promise.resolve([main]) : references.promise,
+    },
+    () => changes++,
+  );
+
+  try {
+    await observation.settled();
+    state.HEAD = feature;
+    const pending = observation.check();
+
+    expect(changes).toBe(1);
+    references.resolve([main, feature]);
+    await pending;
+    await observation.check();
+    expect(changes).toBe(1);
+  } finally {
+    references.resolve([main, feature]);
+    observation.dispose();
+  }
+});
+
 test('reordering distinct ref names that collate equally keeps history current', async () => {
   const composed: GitRef = { type: 0, name: 'café', commit: 'a'.repeat(40) };
   const decomposed: GitRef = { ...composed, name: 'cafe\u0301' };

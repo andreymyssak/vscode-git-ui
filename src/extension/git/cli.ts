@@ -17,10 +17,31 @@ interface Execution {
   beforeExecute?: () => void | Promise<void>;
   editors?: SquashEditors;
   index?: string;
+  config?: readonly (readonly [key: string, value: string])[];
 }
 
 export interface PrivateIndex {
   run(args: readonly string[], input?: string): Promise<string>;
+}
+
+const valuedGitOptions = new Set(['-c', '-C', '--config-env']);
+const gitFlags = new Set([
+  '--literal-pathspecs',
+  '--no-optional-locks',
+  '--no-pager',
+]);
+
+function diagnosticCommand(args: readonly string[]): string | undefined {
+  let index = 0;
+  let argument = args[index];
+
+  while (argument !== undefined) {
+    if (valuedGitOptions.has(argument)) index += 2;
+    else if (gitFlags.has(argument) || argument.startsWith('--config-env='))
+      index++;
+    else return argument === '--version' ? 'version' : argument;
+    argument = args[index];
+  }
 }
 
 function environment(): NodeJS.ProcessEnv {
@@ -53,6 +74,21 @@ function environment(): NodeJS.ProcessEnv {
   }
 
   return env;
+}
+
+function addConfig(
+  env: NodeJS.ProcessEnv,
+  config: NonNullable<Execution['config']>,
+) {
+  const count = Number(env.GIT_CONFIG_COUNT || 0);
+
+  // Git takes this configuration from the environment without putting values
+  // in the command line or modifying any configuration files.
+  env.GIT_CONFIG_COUNT = String(count + config.length);
+  for (const [index, [key, value]] of config.entries()) {
+    env[`GIT_CONFIG_KEY_${count + index}`] = key;
+    env[`GIT_CONFIG_VALUE_${count + index}`] = value;
+  }
 }
 
 function execute(
@@ -130,6 +166,14 @@ export class GitCli {
     });
   }
 
+  runWithConfig(
+    repositoryId: string,
+    args: readonly string[],
+    config: NonNullable<Execution['config']>,
+  ): Promise<string> {
+    return this.execute(repositoryId, args, { config });
+  }
+
   runWithInput(
     repositoryId: string,
     args: readonly string[],
@@ -173,6 +217,7 @@ export class GitCli {
     beforeExecute?: () => void | Promise<void>,
   ): Promise<void> {
     const started = performance.now();
+    const command = diagnosticCommand(args);
     const inherited = this.readOwner?.signal;
     const deadline = new AbortController();
     const signals = [inherited, signal, deadline.signal].filter(
@@ -193,7 +238,7 @@ export class GitCli {
       : undefined;
 
     timer?.unref();
-    diagnostics.record('command.started', { repositoryId, command: args[0] });
+    diagnostics.record('command.started', { repositoryId, command });
     try {
       const options = await this.repositoryOptions(repositoryId, owner);
 
@@ -204,14 +249,14 @@ export class GitCli {
       owner.throwIfAborted();
       diagnostics.record('command.finished', {
         repositoryId,
-        command: args[0],
+        command,
         outcome: 'success',
         elapsedMs: performance.now() - started,
       });
     } catch (error) {
       diagnostics.record('command.finished', {
         repositoryId,
-        command: args[0],
+        command,
         outcome: owner.aborted ? 'cancelled' : 'error',
         error,
         elapsedMs: performance.now() - started,
@@ -258,8 +303,9 @@ export class GitCli {
     execution: Execution,
   ): Promise<Buffer> {
     const started = performance.now();
+    const command = diagnosticCommand(args);
 
-    diagnostics.record('command.started', { repositoryId, command: args[0] });
+    diagnostics.record('command.started', { repositoryId, command });
     try {
       const inherited = this.readOwner?.signal;
       const requested = execution.signal;
@@ -281,7 +327,7 @@ export class GitCli {
 
       diagnostics.record('command.finished', {
         repositoryId,
-        command: args[0],
+        command,
         outcome: 'success',
         elapsedMs: performance.now() - started,
       });
@@ -290,7 +336,7 @@ export class GitCli {
     } catch (error) {
       diagnostics.record('command.finished', {
         repositoryId,
-        command: args[0],
+        command,
         outcome: execution.signal?.aborted ? 'cancelled' : 'error',
         error,
         elapsedMs: performance.now() - started,
@@ -309,6 +355,7 @@ export class GitCli {
       execution.signal,
     );
 
+    if (execution.config) addConfig(options.env, execution.config);
     await execution.beforeExecute?.();
     const result = await execute(
       this.access.api.git.path,

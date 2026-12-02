@@ -36,6 +36,7 @@ describe('source-control boundary', () => {
       [
         'pull',
         'push',
+        'force-push',
         'checkout-branch',
         'new-branch',
         'new-branch-checkout',

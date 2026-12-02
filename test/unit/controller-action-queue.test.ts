@@ -120,6 +120,23 @@ for (const change of ['target', 'repository', 'trust', 'dispose'] as const)
           }
         : history;
     f.adapter.operate = async (_id, action) => {
+      if (
+        changed &&
+        change === 'target' &&
+        action.kind === 'delete-branch' &&
+        action.refId === 'refs/heads/second' &&
+        action.expectedSha !== b
+      ) {
+        expect(action.expectedSha).toBe(a);
+
+        return {
+          kind: 'error',
+          backend: 'api',
+          message:
+            'The selected reference changed. Refresh and select it again.',
+        };
+      }
+
       writes.push(action);
       started.resolve();
 
@@ -176,7 +193,7 @@ for (const change of ['target', 'repository', 'trust', 'dispose'] as const)
     expect(writes).toHaveLength(1);
     if (change === 'target')
       expect(errors).toContain(
-        'The target of the queued action changed. Select it and try again.',
+        'The selected reference changed. Refresh and select it again.',
       );
   });
 

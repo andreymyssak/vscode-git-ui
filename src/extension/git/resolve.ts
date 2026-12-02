@@ -108,14 +108,73 @@ export async function readReferences(
   });
 }
 
+async function readNamedReferences(
+  access: GitApiAccess,
+  id: string,
+  input: string,
+): Promise<Reference[]> {
+  const repository = access.repository(id);
+
+  // Git ref names cannot contain NUL or the characters used in Git ref globs.
+  if (!input || input.includes('\0') || /[*?[\\]/.test(input)) return [];
+  const namespaces = ['refs/heads/', 'refs/remotes/', 'refs/tags/'];
+  const pattern = namespaces.map((namespace) => namespace + input);
+
+  if (namespaces.some((namespace) => input.startsWith(namespace)))
+    pattern.push(input);
+  const refs = await repository.getRefs({ pattern });
+
+  return refs.flatMap((gitRef) => {
+    const ref = referenceRecord(gitRef);
+
+    return ref && (ref.name === input || ref.id === input) ? [ref] : [];
+  });
+}
+
+async function commitCandidates(
+  cli: GitCli,
+  id: string,
+  candidates: string[],
+): Promise<string[]> {
+  const [first] = candidates;
+
+  if (!first) return [];
+  const typeOf = async (sha: string) =>
+    (await cli.run(id, ['cat-file', '-t', sha])).trim();
+
+  if (candidates.length === 1)
+    return (await typeOf(first)) === 'commit' ? [first] : [];
+  const output = await cli.runWithInput(
+    id,
+    ['cat-file', '--batch-check=%(objectname) %(objecttype)'],
+    candidates.join('\n') + '\n',
+  );
+  const lines = output.split('\n');
+
+  if (lines.pop() !== '' || lines.length !== candidates.length)
+    throw new Error('Git returned incomplete object types.');
+  const commits: string[] = [];
+
+  for (const [index, sha] of candidates.entries()) {
+    const [object, type, extra] = (lines[index] ?? '').split(' ');
+
+    if (object !== sha || !type || extra !== undefined)
+      throw new Error('Git returned an unexpected object type.');
+    // Batch mode reports missing as output. Preserve the single lookup's error.
+    if ((type === 'missing' ? await typeOf(sha) : type) === 'commit')
+      commits.push(sha);
+  }
+
+  return commits;
+}
+
 export async function resolveCommit(
   access: GitApiAccess,
   cli: GitCli,
   id: string,
   input: string,
 ): Promise<ResolveResult> {
-  const refs = await readReferences(access, id);
-  const choices = refs.filter((ref) => ref.name === input || ref.id === input);
+  const choices = await readNamedReferences(access, id, input);
 
   if (choices.length > 1) return { kind: 'choices', references: choices };
   const selected = choices[0];
@@ -141,11 +200,8 @@ export async function resolveCommit(
     .trim()
     .split('\n')
     .filter((sha) => /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(sha));
-  const commits: string[] = [];
+  const commits = await commitCandidates(cli, id, candidates);
 
-  for (const sha of candidates)
-    if ((await cli.run(id, ['cat-file', '-t', sha])).trim() === 'commit')
-      commits.push(sha);
   if (commits.length > 1)
     return {
       kind: 'ambiguous',

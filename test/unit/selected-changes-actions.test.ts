@@ -54,7 +54,9 @@ test.each(['cherry-pick-files', 'revert-files'] as const)(
     session.files.set(file.id, { sha, parentSha: parent, file });
     const request = commitMenuRequest(kind, menu);
 
-    assert.ok(request?.body.kind === 'action');
+    assert.ok(
+      request?.body.kind === 'action' && request.body.action.kind === kind,
+    );
     const actions = new PanelActions(f.adapter, session, {});
     const result = await actions.review(request.body.action, request);
 

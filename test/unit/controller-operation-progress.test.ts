@@ -1,5 +1,9 @@
-import { assert, expect, test } from 'vitest';
+import { assert, expect, onTestFinished, test } from 'vitest';
 
+import {
+  diagnostics,
+  installDiagnostics,
+} from '../../src/extension/diagnostics';
 import type { UserAction } from '../../src/shared/messages';
 import type { OperationResult } from '../../src/shared/model';
 import { a, fixture, page } from '../fixtures/controller';
@@ -21,6 +25,39 @@ const history = {
     { ...page([]).refs[0]!, id: 'refs/heads/topic', name: 'topic' },
   ],
 };
+
+test('Log records the write result and lifecycle timings without branch or request text', async (t) => {
+  const installed = installDiagnostics(() => {});
+  const f = fixture();
+
+  t.onTestFinished(() => {
+    installed.dispose();
+    f.controller.dispose();
+  });
+  f.adapter.history = async () => history;
+  f.adapter.operate = async () => ({
+    kind: 'conflict',
+    backend: 'api',
+    message: 'private conflict text',
+  });
+  await f.controller.selectRepository('one');
+  await f.controller.handle({
+    ...f.request({ kind: 'action', action: { kind: 'fetch-all' } }),
+    requestId: 'private request',
+  });
+  const { text } = diagnostics.snapshot();
+
+  expect(text).not.toMatch(/private conflict text|private request/);
+  expect(text).toMatch(
+    /fetch-all \(operation\.started\).*queue=\d+ms.*area=log/,
+  );
+  expect(text).toMatch(
+    /fetch-all \(operation\.write-finished\).*conflict.*write=\d+ms.*backend=api.*area=log/,
+  );
+  expect(text).toMatch(
+    /WARN +fetch-all \(operation\.finished\).*conflict.*elapsed=\d+ms.*refresh=\d+ms/,
+  );
+});
 
 for (const action of [
   { kind: 'delete-branch', refId: 'refs/heads/topic' },
@@ -195,6 +232,106 @@ test('checkout metadata reaches the Log before the replacement graph', async (t)
     repository: { ...repositories[0], branch: 'new-branch' },
   });
 });
+
+test.each(['delete-branch', 'delete-branches', 'checkout'] as const)(
+  '%s waits for checkout but uses its captured targets before the replacement graph finishes',
+  async (kind) => {
+    const f = fixture(true, true, { askBranchName: async () => 'new-branch' });
+    const started = deferred<void>();
+    const checkout = deferred<void>();
+    const checkoutGraph = deferred<typeof history>();
+    const topic = 'refs/heads/topic';
+    const cleanup = 'refs/heads/cleanup';
+    const refIds = kind === 'delete-branches' ? [topic, cleanup] : [topic];
+    const original = {
+      ...history,
+      refs: [
+        ...history.refs,
+        { ...history.refs[0]!, id: cleanup, name: 'cleanup' },
+      ],
+    };
+    const finalHistory = kind === 'checkout' ? original : page([a]);
+    const operate = f.adapter.operate;
+    let reads = 0;
+
+    f.adapter.operate = async (id, action) => {
+      const result = await operate(id, action);
+
+      if (action.kind === 'create-branch-checkout') {
+        started.resolve();
+        await checkout.promise;
+      }
+
+      return result;
+    };
+
+    f.adapter.history = async () => {
+      if (++reads === 1) return original;
+      if (f.writes.length === 1) return checkoutGraph.promise;
+
+      return finalHistory;
+    };
+
+    await f.controller.selectRepository('one');
+    const creating = f.controller.handle(
+      f.request({
+        kind: 'action',
+        action: { kind: 'create-branch-checkout', refId: 'refs/heads/main' },
+      }),
+    );
+
+    await started.promise;
+    const deleting = f.controller.handle({
+      ...f.request({
+        kind: 'action',
+        action:
+          kind === 'delete-branches'
+            ? { kind, refIds }
+            : { kind, refId: topic },
+      }),
+      requestId: 'delete',
+    });
+
+    onTestFinished(async () => {
+      checkout.resolve();
+      checkoutGraph.resolve(original);
+      await Promise.all([creating, deleting]);
+      f.controller.dispose();
+    });
+    await expect
+      .poll(() => f.sent.map(({ body }) => body))
+      .toContainEqual({
+        kind: 'operation-progress',
+        operation: expect.objectContaining({
+          queued: [expect.objectContaining({ refIds })],
+        }),
+      });
+    expect(f.writes).toHaveLength(1);
+
+    checkout.resolve();
+    await expect
+      .poll(() => f.writes[1])
+      .toEqual({
+        id: 'one',
+        action:
+          kind === 'delete-branches'
+            ? {
+                kind,
+                branches: refIds.map((refId) => ({ refId, expectedSha: a })),
+              }
+            : { kind, refId: topic, expectedSha: a },
+      });
+    await deleting;
+    checkoutGraph.resolve(original);
+    await creating;
+    expect(
+      f.sent
+        .map(({ body }) => body)
+        .filter((body) => body.kind === 'history')
+        .at(-1),
+    ).toMatchObject({ page: { refs: finalHistory.refs } });
+  },
+);
 
 test('the requested worktree list is refreshed without waiting for the replacement graph', async (t) => {
   const f = fixture();

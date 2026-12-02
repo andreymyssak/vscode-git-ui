@@ -4,23 +4,30 @@ import type { SourceControlRequest } from '../../shared/source-control';
 import { saveSelectedDocuments } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import type { SourceControlModel } from './model';
-import { requireLiveRepository, requireSaved } from './writes';
+import type { SourceControlWriteDescription } from './write-lifecycle';
+import {
+  requireLiveRepository,
+  requireSaved,
+  type SourceControlWriteOutcome,
+} from './writes';
+
+export const fileWriteDescriptions = {
+  'delete-files': 'Moving files to Trash…',
+  'accept-current': 'Resolving selected conflicts…',
+  'accept-incoming': 'Resolving selected conflicts…',
+  // Native add and revert refresh state, and the literal-path adapter does so explicitly.
+  'stage-files': { title: 'Staging changes…', refreshNativeStatus: false },
+  'unstage-files': { title: 'Unstaging changes…', refreshNativeStatus: false },
+} satisfies Record<string, SourceControlWriteDescription>;
 
 export async function writeWorkingFiles(options: {
   runtime: SourceControlBackend;
   model: SourceControlModel;
   request: Extract<
     SourceControlRequest,
-    {
-      kind:
-        | 'delete-files'
-        | 'accept-current'
-        | 'accept-incoming'
-        | 'stage-files'
-        | 'unstage-files';
-    }
+    { kind: keyof typeof fileWriteDescriptions }
   >;
-}): Promise<void> {
+}): Promise<SourceControlWriteOutcome> {
   const { runtime, model, request } = options;
   const id = request.repositoryId;
 
@@ -45,7 +52,7 @@ export async function writeWorkingFiles(options: {
     request.kind === 'stage-files' &&
     !(await saveSelectedDocuments(root, files))
   )
-    return;
+    return 'cancelled';
   beforeWrite();
   const prepared = await runtime.prepareFileAction({
     id,
@@ -65,7 +72,7 @@ export async function writeWorkingFiles(options: {
       action,
     );
 
-    if (choice !== action) return;
+    if (choice !== action) return 'cancelled';
   }
 
   await prepared.write({ beforeWrite });

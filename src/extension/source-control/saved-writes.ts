@@ -4,7 +4,11 @@ import type { SourceControlRequest } from '../../shared/source-control';
 import { saveSelectedDocuments, sourceControlInput } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import type { SourceControlModel } from './model';
-import { requireLiveRepository, requireSaved } from './writes';
+import {
+  requireLiveRepository,
+  requireSaved,
+  type SourceControlWriteOutcome,
+} from './writes';
 
 type SavedRequest =
   | {
@@ -29,7 +33,7 @@ export async function writeSaved(options: {
   runtime: Pick<SourceControlBackend, 'root' | 'prepareStash' | 'stashFiles'>;
   model: SourceControlModel;
   request: SavedRequest;
-}): Promise<void> {
+}): Promise<SourceControlWriteOutcome> {
   const { runtime, model, request } = options;
   const id = request.repositoryId;
   const sha = request.sha;
@@ -58,7 +62,7 @@ export async function writeSaved(options: {
       });
     });
 
-    if (answer === undefined) return;
+    if (answer === undefined) return 'cancelled';
     name = answer;
   } else if (
     request.kind === 'delete-stash' ||
@@ -76,8 +80,8 @@ export async function writeSaved(options: {
       'Cancel',
     );
 
-    if (answer !== label) return;
-  } else if (!(await saveSelectedDocuments(root, files))) return;
+    if (answer !== label) return 'cancelled';
+  } else if (!(await saveSelectedDocuments(root, files))) return 'cancelled';
   const beforeWrite = () => {
     requireLiveRepository(runtime, model, id);
     model.requireStash(id, sha);

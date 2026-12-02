@@ -287,7 +287,12 @@ function operation(value: unknown): value is SourceControlOperation {
 
 function activity(value: unknown): boolean {
   return (
-    isRecord(value) && identity(value.repositoryId) && identity(value.title)
+    isRecord(value) &&
+    identity(value.repositoryId) &&
+    identity(value.title) &&
+    (value.kind === undefined ||
+      value.kind === 'commit' ||
+      value.kind === 'push')
   );
 }
 

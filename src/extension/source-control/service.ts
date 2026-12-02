@@ -20,7 +20,11 @@ import { openSourceControlDiff } from '../native/source-control-diffs';
 import { abortOperation } from './abort';
 import { publishSourceControlContexts } from './context';
 import { discardWorking } from './discard';
-import { inspectWorkingFiles, writeWorkingFiles } from './file-actions';
+import {
+  fileWriteDescriptions,
+  inspectWorkingFiles,
+  writeWorkingFiles,
+} from './file-actions';
 import { loadStash } from './load-stash';
 import { toggleAmend } from './message-tools';
 import { SourceControlModel } from './model';
@@ -35,14 +39,22 @@ import {
 } from './refresh-targets';
 import {
   isRepositoryAction,
-  repositoryActionTitles,
+  repositoryActionDescriptions,
   runRepositoryAction,
 } from './repository-action';
 import { rollbackChanges } from './rollback';
 import { savedWriteDescription, writeSaved } from './saved-writes';
 import { errorMessage, publicationState } from './state';
-import { runSourceControlWrite } from './write-lifecycle';
-import { requireLiveRepository, writeChanges } from './writes';
+import {
+  runSourceControlWrite,
+  type SourceControlWriteDescription,
+} from './write-lifecycle';
+import {
+  describeCheckedWrite,
+  requireLiveRepository,
+  type SourceControlWriteOutcome,
+  writeChanges,
+} from './writes';
 
 /** This service outlives hidden or recreated webviews; requests never own Git refs. */
 export class SourceControlService implements vscode.Disposable {
@@ -154,8 +166,8 @@ export class SourceControlService implements vscode.Disposable {
     try {
       if (isRepositoryAction(request)) {
         await this.write(
-          request.repositoryId,
-          repositoryActionTitles[request.kind],
+          request,
+          repositoryActionDescriptions[request.kind],
           (runtime) =>
             runRepositoryAction({ runtime, model: this.model, request }),
         );
@@ -165,16 +177,13 @@ export class SourceControlService implements vscode.Disposable {
 
       switch (request.kind) {
         case 'abort-operation':
-          await this.write(
-            request.repositoryId,
-            'Aborting operation…',
-            (runtime) =>
-              abortOperation({
-                runtime,
-                model: this.model,
-                id: request.repositoryId,
-                token: request.token,
-              }),
+          await this.write(request, 'Aborting operation…', (runtime) =>
+            abortOperation({
+              runtime,
+              model: this.model,
+              id: request.repositoryId,
+              token: request.token,
+            }),
           );
 
           return;
@@ -299,13 +308,8 @@ export class SourceControlService implements vscode.Disposable {
                 : request.kind;
 
           await this.write(
-            request.repositoryId,
-            kind === 'commit'
-              ? this.model.requireRepository(request.repositoryId).commitMode
-                  .kind === 'amend'
-                ? 'Amending last commit…'
-                : 'Committing checked files…'
-              : 'Stashing checked files…',
+            request,
+            describeCheckedWrite(this.model, request.repositoryId, kind),
             (runtime) =>
               writeChanges({
                 runtime,
@@ -355,14 +359,8 @@ export class SourceControlService implements vscode.Disposable {
         case 'stage-files':
         case 'unstage-files':
           await this.write(
-            request.repositoryId,
-            request.kind === 'delete-files'
-              ? 'Moving files to Trash…'
-              : request.kind === 'stage-files'
-                ? 'Staging changes…'
-                : request.kind === 'unstage-files'
-                  ? 'Unstaging changes…'
-                  : 'Resolving selected conflicts…',
+            request,
+            fileWriteDescriptions[request.kind],
             (runtime) =>
               writeWorkingFiles({ runtime, model: this.model, request }),
             ['changes', 'operation'],
@@ -371,30 +369,24 @@ export class SourceControlService implements vscode.Disposable {
           return;
 
         case 'rollback':
-          await this.write(
-            request.repositoryId,
-            'Rolling back changes…',
-            (runtime) =>
-              rollbackChanges({
-                runtime,
-                model: this.model,
-                id: request.repositoryId,
-                paths: request.paths,
-              }),
+          await this.write(request, 'Rolling back changes…', (runtime) =>
+            rollbackChanges({
+              runtime,
+              model: this.model,
+              id: request.repositoryId,
+              paths: request.paths,
+            }),
           );
 
           return;
         case 'discard-working':
-          await this.write(
-            request.repositoryId,
-            'Discarding changes…',
-            (runtime) =>
-              discardWorking({
-                runtime,
-                model: this.model,
-                id: request.repositoryId,
-                path: request.path,
-              }),
+          await this.write(request, 'Discarding changes…', (runtime) =>
+            discardWorking({
+              runtime,
+              model: this.model,
+              id: request.repositoryId,
+              path: request.path,
+            }),
           );
 
           return;
@@ -432,10 +424,8 @@ export class SourceControlService implements vscode.Disposable {
         case 'delete-stash':
         case 'delete-stash-files':
         case 'rename-stash':
-          await this.write(
-            request.repositoryId,
-            savedWriteDescription(request),
-            (runtime) => writeSaved({ runtime, model: this.model, request }),
+          await this.write(request, savedWriteDescription(request), (runtime) =>
+            writeSaved({ runtime, model: this.model, request }),
           );
 
           return;
@@ -630,18 +620,20 @@ export class SourceControlService implements vscode.Disposable {
   }
 
   private async write(
-    id: string,
-    title: string,
-    action: (runtime: SourceControlBackend) => Promise<void>,
+    request: { repositoryId: string; kind: SourceControlRequest['kind'] },
+    description: SourceControlWriteDescription,
+    action: (
+      runtime: SourceControlBackend,
+    ) => Promise<SourceControlWriteOutcome>,
     sections: readonly RefreshSection[] = refreshSections,
   ): Promise<void> {
     await runSourceControlWrite({
-      id,
-      title,
+      request,
+      description,
       action,
       model: this.model,
       reads: this.readProgress,
-      beforeWrite: () => {
+      beforeWrite: (id) => {
         if (id === this.model.repositoryId) this.amendGeneration++;
         this.refreshes.invalidate(id);
         this.model.clearAmendActivity(id);
@@ -650,7 +642,7 @@ export class SourceControlService implements vscode.Disposable {
       initialize: () => this.initialize(),
       closed: () => this.disposed,
       publish: () => this.publish(),
-      refresh: () => this.refresh(id, sections),
+      refresh: (id) => this.refresh(id, sections),
     });
   }
 
