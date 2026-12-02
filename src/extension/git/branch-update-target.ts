@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 
 import type { GitAction } from '../../shared/model';
 import { hasErrorCode } from '../../shared/validation';
 import type { GitCli } from './cli';
-import { sameRoot } from './paths';
+import { pathKey, sameRoot } from './paths';
 import {
   requireCleanWorkingTree,
   requireNoGitOperation,
@@ -17,44 +18,107 @@ export interface UpdateCheckout {
 
 type Cli = Pick<GitCli, 'run'>;
 
+async function readWorktreeState(path: string): Promise<string | null> {
+  try {
+    return (await readFile(path, 'utf8')).trim();
+  } catch (error) {
+    // Only an absent operation-state file means there is no operation.
+    if (hasErrorCode(error, 'ENOENT')) return null;
+    throw error;
+  }
+}
+
+function uncheckableWorktree(path: string, cause: unknown) {
+  return new Error(
+    `Cannot check worktree "${path}". Its Git metadata may be missing, invalid, or inaccessible. Update stopped because the selected branch could be in use there. Check or repair this worktree in Git, then refresh and try again.`,
+    { cause },
+  );
+}
+
+async function registeredWorktreeDirectories(cli: Cli, id: string) {
+  // A missing worktree may have moved. Its shared administrative directory
+  // can still hold the state for a rebase or bisect.
+  const common = (
+    await cli.run(id, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ])
+  ).replace(/\r?\n$/, '');
+
+  if (!isAbsolute(common))
+    throw new Error('Git did not report an absolute common directory.');
+
+  const registrations = join(common, 'worktrees');
+  const directories = new Map<string, string | null>();
+
+  for (const entry of await readdir(registrations, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = join(registrations, entry.name);
+    const marker = await readWorktreeState(join(directory, 'gitdir'));
+
+    if (!marker) continue;
+    const backlink = pathKey(resolve(directory, marker));
+
+    directories.set(backlink, directories.has(backlink) ? null : directory);
+  }
+
+  return directories;
+}
+
+async function missingWorktreeGitDir(
+  path: string,
+  registrations: () => ReturnType<typeof registeredWorktreeDirectories>,
+) {
+  try {
+    await lstat(path);
+
+    return null;
+  } catch (error) {
+    if (!hasErrorCode(error, 'ENOENT')) throw error;
+  }
+
+  const directory = (await registrations()).get(pathKey(join(path, '.git')));
+
+  if (!directory)
+    throw new Error('Git metadata for the worktree could not be located.');
+
+  return directory;
+}
+
 async function worktreeOperationOwner({
   cli,
   id,
   path,
+  gitDirectory,
   state,
   signal,
 }: {
   cli: Cli;
   id: string;
   path: string;
+  gitDirectory: string | null;
   state: string;
   signal: AbortSignal | undefined;
 }): Promise<string | null> {
   try {
-    const headName = (
-      await cli.run(id, [
-        '-C',
-        path,
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-path',
-        state,
-      ])
-    ).replace(/\r?\n$/, '');
+    const statePath = gitDirectory
+      ? join(gitDirectory, state)
+      : (
+          await cli.run(id, [
+            '-C',
+            path,
+            'rev-parse',
+            '--path-format=absolute',
+            '--git-path',
+            state,
+          ])
+        ).replace(/\r?\n$/, '');
 
-    try {
-      return (await readFile(headName, 'utf8')).trim();
-    } catch (error) {
-      // Only an absent operation-state file means there is no operation.
-      if (hasErrorCode(error, 'ENOENT')) return null;
-      throw error;
-    }
+    return await readWorktreeState(statePath);
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error(
-      `Cannot check worktree "${path}". Its Git metadata may be missing, invalid, or inaccessible. Update stopped because the selected branch could be in use there. Check or repair this worktree in Git, then refresh and try again.`,
-      { cause: error },
-    );
+    throw uncheckableWorktree(path, error);
   }
 }
 
@@ -149,6 +213,10 @@ export async function validateUpdateTarget(
     '--porcelain',
     '-z',
   ]);
+  let registrations:
+    ReturnType<typeof registeredWorktreeDirectories> | undefined;
+  const readRegistrations = () =>
+    (registrations ??= registeredWorktreeDirectories(cli, id));
 
   for (const record of worktrees.split('\0\0')) {
     const fields = record.split('\0');
@@ -163,15 +231,33 @@ export async function validateUpdateTarget(
       );
     // A rebase detaches HEAD, so porcelain no longer names its occupied branch.
     if (!fields.includes('detached')) continue;
+    let gitDirectory: string | null = null;
+
+    if (
+      fields.some(
+        (field) => field === 'prunable' || field.startsWith('prunable '),
+      ) &&
+      !fields.some((field) => field === 'locked' || field.startsWith('locked '))
+    ) {
+      try {
+        gitDirectory = await missingWorktreeGitDir(path, readRegistrations);
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw uncheckableWorktree(path, error);
+      }
+    }
+
     for (const state of [
       'rebase-merge/head-name',
       'rebase-apply/head-name',
       'BISECT_START',
+      ...(gitDirectory ? ['rebase-merge/update-refs'] : []),
     ]) {
       const owner = await worktreeOperationOwner({
         cli,
         id,
         path,
+        gitDirectory,
         state,
         signal,
       });
@@ -184,7 +270,11 @@ export async function validateUpdateTarget(
         throw new Error(
           'The selected branch is being bisected in another worktree. Finish that operation first.',
         );
-      if (owner === action.refId)
+      if (
+        owner === action.refId ||
+        (state === 'rebase-merge/update-refs' &&
+          owner?.split(/\r?\n/).includes(action.refId))
+      )
         throw new Error(
           'The selected branch is being rebased in another worktree. Finish that operation first.',
         );
