@@ -305,7 +305,8 @@ const validators = {
     body.text.length <= 1_000_000 &&
     isFiniteNumber(body.count) &&
     Number.isInteger(body.count) &&
-    body.count >= 0,
+    body.count >= 0 &&
+    typeof body.hasErrorDetails === 'boolean',
   'diagnostics-copy': (body) =>
     body.outcome === 'success' || body.outcome === 'error',
   'file-icon-theme': (body) =>

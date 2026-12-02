@@ -107,11 +107,14 @@ test('Debug requests diagnostics only while selected and confirms a clipboard co
   expect(
     screen.getByRole('button', { name: 'Copy diagnostic report' }),
   ).toBeDisabled();
+  expect(
+    screen.queryByRole('button', { name: 'Copy error details' }),
+  ).toBeNull();
   const text =
-    'Git UI diagnostics\n2026-12-02T08:00:00.000Z checkout completed in 28 ms';
+    'Git UI diagnostics\n08:00:00.000 ERROR commit\n    pre-commit: node: command not found';
 
-  deliver({ kind: 'diagnostics', text, count: 1 });
-  expect(screen.getByText(/checkout completed in 28 ms/)).toBeVisible();
+  deliver({ kind: 'diagnostics', text, count: 1, hasErrorDetails: true });
+  expect(screen.getByText(/node: command not found/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', { name: 'Copy diagnostic report' }),
   );
@@ -128,6 +131,18 @@ test('Debug requests diagnostics only while selected and confirms a clipboard co
   expect(screen.queryByText('Report copied.')).toBeNull();
   deliver({ kind: 'diagnostics-copy', outcome: 'success' }, copyRequestId);
   expect(screen.getByText('Report copied.')).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Copy error details' }));
+  expect(postMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      body: { kind: 'diagnostics', mode: 'copy-errors' },
+    }),
+  );
+  deliver(
+    { kind: 'diagnostics-copy', outcome: 'success' },
+    postMessage.mock.lastCall?.[0].requestId,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Error details copied.');
 
   fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
   expect(postMessage).toHaveBeenLastCalledWith(

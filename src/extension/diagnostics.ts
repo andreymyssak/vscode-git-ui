@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
 
 import type { Backend, GitAction } from '../shared/model';
 import {
@@ -59,17 +60,22 @@ interface Metadata {
   command?: string | undefined;
   outcome?: Outcome;
   error?: unknown;
+  includeErrorDetail?: boolean;
 }
 
 const capacity = 600;
+const errorDetailLimit = 1024;
 const listeners = new Set<() => void>();
 
 type DiagnosticRecord = ReturnType<typeof createRecord>;
 
+type SnapshotMode = 'report' | 'view' | 'errors';
+
 interface Session {
   write: WriteEntry;
   key: Buffer;
-  entries: DiagnosticRecord[];
+  // Keep local error text outside the structured record written to Output.
+  entries: { entry: DiagnosticRecord; errorDetail: string | undefined }[];
   written: number;
 }
 
@@ -328,6 +334,49 @@ function formatRecord(entry: DiagnosticRecord): string {
   return details.length ? `${prefix}  ${details.join(' ')}` : prefix;
 }
 
+function gitErrorOutput(error: unknown): string {
+  if (
+    isRecord(error) &&
+    typeof error.stderr === 'string' &&
+    error.stderr.trim()
+  )
+    return error.stderr.trim();
+
+  return error instanceof GitProcessFailure ? error.stdout.trim() : '';
+}
+
+function operationErrorDetail(entry: DiagnosticRecord, error: unknown) {
+  if (
+    entry.outcome !== 'error' ||
+    !entry.action ||
+    (entry.event !== 'operation.failed' &&
+      entry.event !== 'operation.write-finished' &&
+      entry.event !== 'operation.finished')
+  )
+    return undefined;
+
+  const message =
+    error instanceof Error
+      ? error.message.trim()
+      : typeof error === 'string'
+        ? error.trim()
+        : '';
+  const output = gitErrorOutput(error);
+  const causeOutput = error instanceof Error ? gitErrorOutput(error.cause) : '';
+  const text =
+    output || [...new Set([message, causeOutput].filter(Boolean))].join('\n');
+  const detail = stripVTControlCharacters(text.slice(0, errorDetailLimit))
+    .replace(/\r\n?/g, '\n')
+    .replaceAll('\n', '\n    ')
+    .trimEnd();
+
+  if (!detail) return undefined;
+
+  return text.length > errorDetailLimit || detail.length > errorDetailLimit
+    ? `${detail.slice(0, errorDetailLimit)}…`
+    : detail;
+}
+
 export const diagnostics = {
   record(event: DiagnosticEvent, metadata: Metadata = {}): void {
     const active = session;
@@ -337,11 +386,16 @@ export const diagnostics = {
 
     try {
       entry = createRecord(event, metadata, active.key);
+      const errorDetail =
+        metadata.includeErrorDetail === false
+          ? undefined
+          : operationErrorDetail(entry, metadata.error);
+
+      active.entries[active.written++ % capacity] = { entry, errorDetail };
     } catch {
       return;
     }
 
-    active.entries[active.written++ % capacity] = entry;
     try {
       active.write(
         event === 'draft.storage-failed'
@@ -364,19 +418,31 @@ export const diagnostics = {
     }
   },
 
-  snapshot(): { text: string; count: number } {
-    if (!session) return { text: '', count: 0 };
+  snapshot(mode: SnapshotMode = 'report') {
+    if (!session) return { text: '', count: 0, hasErrorDetails: false };
     const { entries, written } = session;
     const lines: string[] = [];
     const omitted = written - entries.length;
     const start = omitted > 0 ? written % capacity : 0;
+    const displayedErrors = new Map<string, string>();
     let date = '';
+    let hasErrorDetails = false;
 
-    if (omitted > 0) lines.push(`${omitted} older entries omitted`);
+    if (omitted > 0 && mode !== 'errors')
+      lines.push(`${omitted} older entries omitted`);
     for (let offset = 0; offset < entries.length; offset++) {
-      const entry = entries[(start + offset) % capacity];
+      const record = entries[(start + offset) % capacity];
 
-      if (!entry) continue;
+      if (!record) continue;
+      const { entry, errorDetail } = record;
+      const { request } = entry;
+      const showDetail =
+        mode !== 'report' &&
+        errorDetail &&
+        (!request || displayedErrors.get(request) !== errorDetail);
+
+      hasErrorDetails ||= errorDetail !== undefined;
+      if (mode === 'errors' && !showDetail) continue;
       const entryDate = entry.timestamp.slice(0, 10);
 
       if (entryDate !== date) {
@@ -385,9 +451,13 @@ export const diagnostics = {
       }
 
       lines.push(formatRecord(entry));
+      if (showDetail) {
+        lines.push(`    ${errorDetail}`);
+        if (request) displayedErrors.set(request, errorDetail);
+      }
     }
 
-    return { text: lines.join('\n'), count: entries.length };
+    return { text: lines.join('\n'), count: entries.length, hasErrorDetails };
   },
 
   subscribe(listener: () => void): () => void {

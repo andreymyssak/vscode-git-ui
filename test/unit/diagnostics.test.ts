@@ -79,7 +79,11 @@ test('a diagnostic session retains only its newest 600 records in order', (t) =>
   expect(entries.at(-1)).toContain(`gen=${total}`);
   installed.dispose();
   diagnostics.record('read.started');
-  expect(diagnostics.snapshot()).toEqual({ text: '', count: 0 });
+  expect(diagnostics.snapshot()).toEqual({
+    text: '',
+    count: 0,
+    hasErrorDetails: false,
+  });
 });
 
 test('subscribers receive the new sanitized record and can unsubscribe', (t) => {
@@ -154,6 +158,79 @@ test('operation failures preserve public Git error codes and numeric exit status
     'ERROR  delete-branch (operation.failed)  BranchNotFullyMerged exit=1',
   );
   expect(unrecognized).not.toMatch(/BranchNotFullyMerged|exit=/);
+});
+
+test('Debug shows the actionable hook failure while the standard report and Output keep it private', (t) => {
+  const write = vi.fn();
+  const installed = installDiagnostics(write);
+  const failure =
+    '/c/Users/private/common/git-hooks/pre-commit: line 9: node: command not found';
+  const error = new GitProcessFailure(new Error('private command line'), {
+    code: 1,
+    signal: null,
+    stdout: 'private stdout',
+    stderr: failure,
+  });
+  const operation = {
+    area: 'source-control',
+    action: 'commit',
+    requestId: 'commit-request',
+    outcome: 'error',
+    error,
+  } as const;
+
+  t.onTestFinished(() => installed.dispose());
+  diagnostics.record('command.finished', {
+    command: 'commit',
+    outcome: 'error',
+    error,
+  });
+  diagnostics.record('operation.write-finished', {
+    ...operation,
+    writeMs: 23_000,
+  });
+
+  expect(diagnostics.snapshot('view').text).toContain(failure);
+  diagnostics.record('operation.finished', { ...operation, refreshMs: 6_000 });
+
+  const view = diagnostics.snapshot('view');
+  const errors = diagnostics.snapshot('errors');
+  const report = diagnostics.snapshot();
+
+  expect(view.hasErrorDetails).toBe(true);
+  expect(view.text.split(failure)).toHaveLength(2);
+  expect(errors.text).toContain(
+    'commit (operation.write-finished)  write=23000ms',
+  );
+  expect(errors.text).toContain(failure);
+  expect(errors.text).not.toContain('git commit (command.finished)');
+  expect(view.text).not.toMatch(/private command line|private stdout/);
+  expect(report.text).not.toContain(failure);
+  expect(JSON.stringify(write.mock.calls)).not.toContain(failure);
+});
+
+test('Debug preserves recovery guidance and the Git output from a wrapped push failure', (t) => {
+  const installed = installDiagnostics(() => {});
+  const remoteError = 'remote: branch protection rejected the update';
+  const guidance = 'Could not push the branch. Check Git Output for details.';
+  const error = new Error(guidance, {
+    cause: Object.assign(new Error('Failed to execute git'), {
+      stderr: remoteError,
+      gitErrorCode: 'PushRejected',
+    }),
+  });
+
+  t.onTestFinished(() => installed.dispose());
+  diagnostics.record('operation.write-finished', {
+    area: 'source-control',
+    action: 'push',
+    outcome: 'error',
+    error,
+  });
+
+  expect(diagnostics.snapshot('errors').text).toContain(guidance);
+  expect(diagnostics.snapshot('errors').text).toContain(remoteError);
+  expect(diagnostics.snapshot().text).not.toContain(remoteError);
 });
 
 test('the report groups UTC dates and keeps timings and correlation in compact text', (t) => {

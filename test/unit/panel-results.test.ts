@@ -41,7 +41,12 @@ const filters = {
   date: 'all',
 } satisfies Extract<PanelBody, { kind: 'filters' }>['filters'];
 const bodies = {
-  diagnostics: { kind: 'diagnostics', text: 'Git UI diagnostics', count: 0 },
+  diagnostics: {
+    kind: 'diagnostics',
+    text: 'Git UI diagnostics',
+    count: 0,
+    hasErrorDetails: false,
+  },
   'diagnostics-copy': { kind: 'diagnostics-copy', outcome: 'success' },
   'file-icon-theme': {
     kind: 'file-icon-theme',
@@ -374,7 +379,12 @@ describe('host response parsing', () => {
     },
     { kind: 'operation', result: { kind: 'success', backend: 'other' } },
     { kind: 'workbench-tab-style', style: 'unknown' },
-    { kind: 'diagnostics', text: 'Git UI diagnostics', count: -1 },
+    {
+      kind: 'diagnostics',
+      text: 'Git UI diagnostics',
+      count: -1,
+      hasErrorDetails: false,
+    },
     { kind: 'diagnostics-copy', outcome: 'unknown' },
     {
       ...bodies['file-icon-theme'],

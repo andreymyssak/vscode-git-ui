@@ -16,19 +16,37 @@ const context = { repositoryId: '', generation: 0 };
 
 type Snapshot = Extract<PanelBody, { kind: 'diagnostics' }>;
 
+type CopyMode = 'copy' | 'copy-errors';
+
+type CopyStatus = { mode: CopyMode; outcome: 'pending' | 'success' | 'error' };
+
+const copyFeedback = {
+  copy: {
+    success: 'Report copied.',
+    error: 'Could not copy the diagnostic report.',
+  },
+  'copy-errors': {
+    success: 'Error details copied.',
+    error: 'Could not copy the error details.',
+  },
+};
+
 function atLatest(element: HTMLPreElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
 }
 
 export function DiagnosticsPage({ bridge }: { bridge: BrowserBridge }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [copy, setCopy] = useState<'idle' | 'pending' | 'success' | 'error'>(
-    'idle',
-  );
+  const [copy, setCopy] = useState<CopyStatus | null>(null);
   const entries = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const pendingCopy = useRef<string | null>(null);
   const hasEntries = Boolean(snapshot?.count);
+
+  function copyReport(mode: CopyMode) {
+    setCopy({ mode, outcome: 'pending' });
+    pendingCopy.current = bridge.send({ kind: 'diagnostics', mode }, context);
+  }
 
   const scrollToLatest = useCallback(() => {
     const element = entries.current;
@@ -65,8 +83,8 @@ export function DiagnosticsPage({ bridge }: { bridge: BrowserBridge }) {
         body.kind === 'diagnostics-copy' &&
         requestId === pendingCopy.current
       ) {
+        setCopy((current) => current && { ...current, outcome: body.outcome });
         pendingCopy.current = null;
-        setCopy(body.outcome);
       }
     });
 
@@ -84,23 +102,26 @@ export function DiagnosticsPage({ bridge }: { bridge: BrowserBridge }) {
         <button
           type="button"
           className={styles.copy}
-          disabled={!hasEntries || copy === 'pending'}
-          onClick={() => {
-            setCopy('pending');
-            pendingCopy.current = bridge.send(
-              { kind: 'diagnostics', mode: 'copy' },
-              context,
-            );
-          }}
+          disabled={!hasEntries || copy?.outcome === 'pending'}
+          onClick={() => copyReport('copy')}
         >
           <Icon name="copy" /> Copy diagnostic report
         </button>
+        {snapshot?.hasErrorDetails && (
+          <button
+            type="button"
+            className={styles.copy}
+            disabled={copy?.outcome === 'pending'}
+            title="Copies recent errors. Review before sharing because they may include private paths or other repository details."
+            onClick={() => copyReport('copy-errors')}
+          >
+            <Icon name="copy" /> Copy error details
+          </button>
+        )}
         <span role="status">
-          {copy === 'success'
-            ? 'Report copied.'
-            : copy === 'error'
-              ? 'Could not copy the diagnostic report.'
-              : ''}
+          {copy && copy.outcome !== 'pending'
+            ? copyFeedback[copy.mode][copy.outcome]
+            : ''}
         </span>
       </div>
       {snapshot?.count ? (

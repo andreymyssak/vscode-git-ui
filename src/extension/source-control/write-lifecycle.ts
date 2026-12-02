@@ -94,6 +94,7 @@ export async function runSourceControlWrite({
       ...metadata,
       outcome: refreshError === undefined ? outcome : 'error',
       error: failure ?? refreshError,
+      includeErrorDetail: failure !== undefined && failure !== null,
       elapsedMs: performance.now() - accepted,
       queueMs,
       writeMs,
