@@ -1,7 +1,14 @@
-import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { assert, expect, test } from 'vitest';
+import { assert, expect, test, vi } from 'vitest';
 
 import {
   captureSelection,
@@ -10,6 +17,82 @@ import {
 } from '../../src/extension/git/source-control/selected-changes';
 import { readWorkingChanges } from '../../src/extension/git/source-control/working-changes';
 import { createSquashFixture } from '../fixtures/squash-repository';
+
+test('a checked commit without Git hooks runs no hook scope checks', async (t) => {
+  const f = await createSquashFixture();
+
+  t.onTestFinished(() => f.dispose());
+  await writeFile(join(f.root, 'sample.txt'), 'selected\n');
+  const snapshot = await captureSelection(
+    f.cli,
+    'fixture',
+    await readWorkingChanges(f.cli, 'fixture'),
+  );
+  const trace = join(f.directory, 'git-trace.jsonl');
+
+  vi.stubEnv('GIT_TRACE2_EVENT', trace);
+  try {
+    await commitSelected(f.cli, 'fixture', snapshot, 'No Git hooks configured');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+
+  const commands = await readFile(trace, 'utf8');
+
+  expect(commands).toContain('No Git hooks configured');
+  expect(commands).not.toContain('"diff-index","--cached","--name-only"');
+  expect(commands).not.toContain('"hook_name":"pre-commit"');
+});
+
+test.skipIf(process.platform !== 'darwin')(
+  'checked commits reuse the generated executables with isolated transaction state',
+  async (t) => {
+    const f = await createSquashFixture();
+    const hooks: { path: string; message: number; reference: number }[] = [];
+
+    t.onTestFinished(() => f.dispose());
+    const withTemporaryIndex = f.cli.withTemporaryIndex.bind(f.cli);
+
+    f.cli.withTemporaryIndex = (id, callback) =>
+      withTemporaryIndex(id, (index) =>
+        callback({
+          async run(args, input) {
+            const path = args[1]?.match(/^core\.hooksPath=(.+)$/s)?.[1];
+
+            if (path)
+              hooks.push({
+                path,
+                message: (await stat(join(path, 'commit-msg'))).ino,
+                reference: (await stat(join(path, 'reference-transaction')))
+                  .ino,
+              });
+
+            return index.run(args, input);
+          },
+        }),
+      );
+
+    for (const content of ['first\n', 'second\n']) {
+      await writeFile(join(f.root, 'sample.txt'), content);
+      const snapshot = await captureSelection(
+        f.cli,
+        'fixture',
+        await readWorkingChanges(f.cli, 'fixture'),
+      );
+      const { sha } = await commitSelected(f.cli, 'fixture', snapshot, content);
+
+      expect(await f.runGit(['show', `${sha}:sample.txt`])).toBe(content);
+    }
+
+    const [first, second] = hooks;
+
+    assert.ok(first && second);
+    expect(first.path).not.toBe(second.path);
+    expect(first.message).toBe(first.reference);
+    expect(first.message).toBe(second.message);
+    expect(first.reference).toBe(second.reference);
+  },
+);
 
 for (const hookName of ['pre-commit', 'prepare-commit-msg', 'commit-msg']) {
   test(`${hookName} cannot add unchecked files to a checked-file commit`, async (t) => {

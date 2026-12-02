@@ -11,6 +11,8 @@ import type { SourceControlBackend } from '../git/source-control/index';
 import { showOperationInfo } from '../native/operation-feedback';
 import type { SourceControlModel } from './model';
 
+export type SourceControlWriteOutcome = 'cancelled' | 'unverified' | void;
+
 export function requireLiveRepository(
   runtime: Pick<SourceControlBackend, 'root'>,
   model: SourceControlModel,
@@ -33,16 +35,34 @@ export function requireSaved(
     );
 }
 
+type CheckedWrite = 'commit' | 'stash' | 'stash-silently';
+
+export function describeCheckedWrite(
+  model: SourceControlModel,
+  id: string,
+  kind: CheckedWrite,
+) {
+  if (kind !== 'commit') return 'Stashing checked files…';
+
+  return {
+    kind: 'commit' as const,
+    title:
+      model.requireRepository(id).commitMode.kind === 'amend'
+        ? 'Amending last commit…'
+        : 'Committing checked files…',
+  };
+}
+
 export async function writeChanges(options: {
   runtime: SourceControlBackend;
   model: SourceControlModel;
   id: string;
-  kind: 'commit' | 'stash' | 'stash-silently';
+  kind: CheckedWrite;
   nativePrompt: boolean;
   selection:
     { kind: 'checked' } | { kind: 'selected'; paths: readonly string[] };
   publish: () => void;
-}): Promise<void> {
+}): Promise<SourceControlWriteOutcome> {
   const { runtime, model, id, kind } = options;
   const repo = requireLiveRepository(runtime, model, id);
   const mode = repo.commitMode;
@@ -67,7 +87,7 @@ export async function writeChanges(options: {
   const selection = JSON.stringify(files);
   const root = runtime.root(id);
 
-  if (!(await saveSelectedDocuments(root, files))) return;
+  if (!(await saveSelectedDocuments(root, files))) return 'cancelled';
   requireLiveRepository(runtime, model, id);
   if (JSON.stringify(currentFiles()) !== selection)
     throw new Error(
@@ -86,7 +106,7 @@ export async function writeChanges(options: {
       'Amend Commit',
     );
 
-    if (choice !== 'Amend Commit') return;
+    if (choice !== 'Amend Commit') return 'cancelled';
   }
 
   requireLiveRepository(runtime, model, id);
@@ -104,7 +124,7 @@ export async function writeChanges(options: {
       });
     });
 
-    if (answer === undefined) return;
+    if (answer === undefined) return 'cancelled';
     message = answer.trim() || 'Changes';
   }
 
@@ -123,7 +143,7 @@ export async function writeChanges(options: {
       });
     });
 
-    if (answer === undefined) return;
+    if (answer === undefined) return 'cancelled';
     message = answer;
     model.setDraft(id, message);
   }

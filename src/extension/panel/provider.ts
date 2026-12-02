@@ -34,9 +34,11 @@ import {
   showOperationInfo,
   showUpdateBlocked,
 } from '../native/operation-feedback';
+import { attachWorkbenchTabs } from '../native/workbench-tabs';
 import { openWorktree } from '../native/worktrees';
 import { type CommitJump, CommitJumpQueue } from './commit-jump';
 import { PanelController } from './controller';
+import { attachPanelDiagnostics } from './diagnostics-host';
 import { attachFileIcons } from './file-icon-host';
 import {
   branchMenuRequest,
@@ -133,8 +135,10 @@ export class GitViewProvider implements vscode.WebviewViewProvider {
       .toString();
     const nonce = randomBytes(16).toString('hex');
     const fileIcons = attachFileIcons(webview, this.globalStorageUri, dist);
+    const tabs = attachWorkbenchTabs(webview);
+    const diagnostics = attachPanelDiagnostics(view);
 
-    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body><main id="app"><p role="status">Connecting to Git…</p></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body data-tab-style="${tabs.initial}"><main id="app"><p role="status">Connecting to Git…</p></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
     let controller: PanelController | null = null;
     let initializing: Promise<PanelController | null> | null = null;
     let initialization: AbortController | null = null;
@@ -382,7 +386,19 @@ export class GitViewProvider implements vscode.WebviewViewProvider {
     };
 
     const messages = webview.onDidReceiveMessage((message: unknown) => {
-      if (parseRequest(message)?.body.kind === 'ready') fileIcons.ready();
+      const request = parseRequest(message);
+
+      if (request?.body.kind === 'diagnostics') {
+        diagnostics.handle(request.requestId, request.body.mode);
+
+        return;
+      }
+
+      if (request?.body.kind === 'ready') {
+        fileIcons.ready();
+        tabs.ready();
+      }
+
       initializing ??= initialize();
       void initializing
         .then((result) => handleMessage(result, message))
@@ -435,6 +451,7 @@ export class GitViewProvider implements vscode.WebviewViewProvider {
       }
     });
     const visibility = view.onDidChangeVisibility(() => {
+      diagnostics.visibility();
       void controller
         ?.setVisible(view.visible)
         .catch((error: unknown) =>
@@ -468,6 +485,8 @@ export class GitViewProvider implements vscode.WebviewViewProvider {
         this.worktreeMenuAction = null;
       controller?.dispose();
       fileIcons.dispose();
+      tabs.dispose();
+      diagnostics.dispose();
       messages.dispose();
       trust.dispose();
       settings.dispose();

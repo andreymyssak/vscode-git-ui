@@ -93,7 +93,7 @@ test.each([
   },
 );
 
-test('applying a whole stash still checks unsaved contents before writing', async () => {
+test('declining to save unsaved contents cancels a whole stash restore', async () => {
   const { id, model, runtime, stashFiles, write } = fixture();
 
   stashFiles.mockResolvedValue([
@@ -116,7 +116,7 @@ test('applying a whole stash still checks unsaved contents before writing', asyn
       model,
       request: { kind: 'restore-stash', repositoryId: id, sha: stash.sha },
     }),
-  ).resolves.toBeUndefined();
+  ).resolves.toBe('cancelled');
   expect(stashFiles).toHaveBeenCalledTimes(1);
   expect(prompts.warning).toHaveBeenCalledWith(
     'Save 1 unsaved affected file before continuing?',

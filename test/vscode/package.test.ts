@@ -83,7 +83,9 @@ describe('private package', () => {
       }
 
       assert.ok(frame);
-      await expect(frame.locator('#status')).toBeVisible();
+      await expect(
+        frame.getByRole('tablist', { name: 'Git views' }),
+      ).toBeVisible();
       // Give the installed panel enough width to move both boundaries above their minima.
       await vscode.commands.executeCommand('workbench.action.closeSidebar');
       await vscode.commands.executeCommand(

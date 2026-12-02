@@ -63,12 +63,19 @@ export type CommitActionKind =
   | 'drop-commits';
 export type WorktreeActionKind =
   'open-worktree-new' | 'open-worktree-current' | 'delete-worktrees';
+
+type RefActionKind = Exclude<
+  BranchActionKind,
+  'delete-branches' | 'create-worktree'
+>;
+
+type RefAction = {
+  [Kind in RefActionKind]: { kind: Kind; refId: string };
+}[RefActionKind];
+
 export type UserAction =
   | { kind: 'delete-worktrees'; worktreeIds: string[] }
-  | {
-      kind: Exclude<BranchActionKind, 'delete-branches' | 'create-worktree'>;
-      refId: string;
-    }
+  | RefAction
   | { kind: 'create-worktree'; refId?: string }
   | { kind: 'delete-branches'; refIds: string[] }
   | { kind: 'copy-sha'; sha: string }
@@ -116,6 +123,7 @@ export type RequestBody =
     }
   | { kind: 'anchor'; anchor: ScrollAnchor | null }
   | { kind: 'refresh' }
+  | { kind: 'diagnostics'; mode: 'subscribe' | 'unsubscribe' | 'copy' }
   | { kind: 'source-control' }
   | { kind: 'trust' };
 /** Omitted refs retain the authoritative snapshot in this repository generation. */
@@ -125,8 +133,12 @@ export type HistoryPageUpdate = Omit<HistoryPage, 'refs'> & {
 export type HistoryEnrichmentUpdate = Omit<HistoryEnrichment, 'refs'> & {
   refs?: Reference[];
 };
+export type WorkbenchTabStyle = 'classic' | 'connected' | 'pill';
 export type PanelBody =
   | FileIconThemeMessage
+  | { kind: 'diagnostics'; text: string; count: number }
+  | { kind: 'diagnostics-copy'; outcome: 'success' | 'error' }
+  | { kind: 'workbench-tab-style'; style: WorkbenchTabStyle }
   | { kind: 'filters'; filters: HistoryFilters }
   | { kind: 'reveal'; sha: string }
   | { kind: 'focus-log' }

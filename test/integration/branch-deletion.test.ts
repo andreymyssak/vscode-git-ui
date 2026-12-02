@@ -6,6 +6,7 @@ import { assert, expect, test } from 'vitest';
 import type { GitRef } from '../../src/extension/git/api';
 import { createOperations } from '../../src/extension/git/operations';
 import { configureBranchRepository } from '../fixtures/branch-repository';
+import { deferred } from '../fixtures/deferred';
 import { createSquashFixture } from '../fixtures/squash-repository';
 
 async function fixture() {
@@ -97,6 +98,38 @@ test('batch deletion restores every saved tip through one token without checkout
   } finally {
     await f.dispose();
   }
+});
+
+test('batch deletion bounds full repository ref reads independently of selection size', async (t) => {
+  const f = await fixture();
+
+  t.onTestFinished(() => f.dispose());
+  const repo = f.access.repository('fixture');
+  const getRefs = repo.getRefs.bind(repo);
+  let fullRefReads = 0;
+
+  // Do not include the editor's status refresh when counting reads by deletion.
+  repo.status = async () => {};
+
+  repo.getRefs = async (query) => {
+    if (!query.pattern) fullRefReads++;
+
+    return getRefs(query);
+  };
+
+  const result = await f.run('fixture', {
+    kind: 'delete-branches',
+    branches: ['alpha', 'beta'].map((name) => ({
+      refId: `refs/heads/${name}`,
+      expectedSha: f.a,
+    })),
+  });
+
+  expect(result.kind).toBe('success');
+  expect(fullRefReads).toBe(1);
+  expect(
+    await f.runGit(['for-each-ref', 'refs/heads/alpha', 'refs/heads/beta']),
+  ).toBe('');
 });
 test('one unmerged refusal preserves successful deletions and grouped Restore', async () => {
   const f = await fixture();
@@ -267,6 +300,58 @@ test('a branch moved during a batch is preserved while earlier deletions remain 
     await f.dispose();
   }
 });
+test('a branch moved while checkout was running keeps its new tip when queued deletion starts', async (t) => {
+  const f = await fixture();
+  const repo = f.access.repository('fixture');
+  const entered = deferred<void>();
+  const resume = deferred<void>();
+
+  repo.createBranch = async (name, checkout, start) => {
+    entered.resolve();
+    await resume.promise;
+    assert.equal(checkout, true);
+    assert.ok(start);
+    await f.runGit(['switch', '-c', name, start]);
+    await repo.status();
+  };
+
+  const checkout = f.run('fixture', {
+    kind: 'create-branch-checkout',
+    name: 'new-branch',
+    refId: 'refs/heads/main',
+    expectedSha: f.c,
+  });
+
+  t.onTestFinished(async () => {
+    resume.resolve();
+    await checkout;
+    await f.dispose();
+  });
+  await entered.promise;
+  const deletion = f.run('fixture', {
+    kind: 'delete-branch',
+    refId: 'refs/heads/alpha',
+    expectedSha: f.a,
+  });
+
+  try {
+    await f.runGit(['update-ref', 'refs/heads/alpha', f.b, f.a]);
+  } finally {
+    resume.resolve();
+    await deletion;
+  }
+
+  expect(await checkout).toMatchObject({ kind: 'success' });
+  expect(await deletion).toMatchObject({
+    kind: 'error',
+    message: expect.stringContaining('The selected reference changed'),
+  });
+  expect((await f.runGit(['rev-parse', 'refs/heads/alpha'])).trim()).toBe(f.b);
+  expect((await f.runGit(['branch', '--show-current'])).trim()).toBe(
+    'new-branch',
+  );
+});
+
 test('queued batch deletion copies targets before waiting for another operation', async () => {
   const f = await fixture();
 

@@ -300,9 +300,21 @@ function isIconTheme(value: unknown): value is FileIconTheme {
 
 // Every message variant has a validator; adding a variant requires handling it here.
 const validators = {
+  diagnostics: (body) =>
+    isString(body.text) &&
+    body.text.length <= 1_000_000 &&
+    isFiniteNumber(body.count) &&
+    Number.isInteger(body.count) &&
+    body.count >= 0,
+  'diagnostics-copy': (body) =>
+    body.outcome === 'success' || body.outcome === 'error',
   'file-icon-theme': (body) =>
     (body.theme === null || isIconTheme(body.theme)) &&
     isNullableString(body.stylesheet),
+  'workbench-tab-style': (body) =>
+    body.style === 'classic' ||
+    body.style === 'connected' ||
+    body.style === 'pill',
   filters: (body) => isHistoryFilters(body.filters),
   reveal: (body) => isString(body.sha),
   selection: (body) =>

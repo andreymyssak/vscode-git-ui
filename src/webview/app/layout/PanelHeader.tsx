@@ -1,15 +1,18 @@
 import { classifySearch } from '@contracts/search';
-import { Icon } from '@webview/shared/ui';
+import { Icon, workbenchTabs } from '@webview/shared/ui';
 
 import type { BrowserSession } from '../model/browser-session';
 import { useBrowserSelector } from '../model/useBrowserState';
 import styles from './PanelHeader.module.css';
 
+const views = ['log', 'worktrees', 'debug'] as const;
+const tabNames = { log: 'Log', worktrees: 'Worktrees', debug: 'Debug' };
+
 const setupGuidance = {
   untrusted: 'Trust this workspace through VS Code to use Git.',
   'git-disabled':
     'Enable the built-in Git extension and Git in VS Code settings, and install Git.',
-  'no-repository': 'Open a folder containing a Git repository.',
+  'no-repository': '',
 };
 
 export function PanelHeader({
@@ -69,30 +72,34 @@ export function PanelHeader({
     state.operation?.phase === 'running' && state.operation.section === section
       ? state.operation
       : null;
-  const status = historyLoading
-    ? state.restoring
-      ? 'Refreshing history…'
-      : 'Loading history…'
-    : worktreesLoading
-      ? 'Refreshing worktrees…'
-      : activeOperation
-        ? activeOperation.label +
-          (activeOperation.queued?.length
-            ? ` · ${activeOperation.queued.length} queued`
-            : '')
-        : queuedOperation
-          ? `Queued: ${queuedOperation.label}`
-          : state.setup !== 'ready'
-            ? setupGuidance[state.setup]
-            : state.activeView === 'log' &&
-                state.commitCount === 0 &&
-                !state.retainHistory &&
-                !state.error
-              ? 'No commits in these results.'
-              : '';
+  const status =
+    state.activeView === 'debug'
+      ? ''
+      : historyLoading
+        ? state.restoring
+          ? 'Refreshing history…'
+          : 'Loading history…'
+        : worktreesLoading
+          ? 'Refreshing worktrees…'
+          : activeOperation
+            ? activeOperation.label +
+              (activeOperation.queued?.length
+                ? ` · ${activeOperation.queued.length} queued`
+                : '')
+            : queuedOperation
+              ? `Queued: ${queuedOperation.label}`
+              : state.setup !== 'ready'
+                ? setupGuidance[state.setup]
+                : state.activeView === 'log' &&
+                    state.repository &&
+                    state.commitCount === 0 &&
+                    !state.retainHistory &&
+                    !state.error
+                  ? 'No commits in these results.'
+                  : '';
 
   return (
-    <header className={styles.header}>
+    <header className={`${styles.header} ${workbenchTabs.bar}`}>
       <div
         role="tablist"
         aria-label="Git views"
@@ -100,14 +107,18 @@ export function PanelHeader({
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
             return;
           event.preventDefault();
+          const index = views.indexOf(state.activeView);
           const next =
             event.key === 'Home'
               ? 'log'
               : event.key === 'End'
-                ? 'worktrees'
-                : state.activeView === 'log'
-                  ? 'worktrees'
-                  : 'log';
+                ? 'debug'
+                : (views[
+                    (index +
+                      (event.key === 'ArrowRight' ? 1 : -1) +
+                      views.length) %
+                      views.length
+                  ] ?? 'log');
 
           setActiveView(next);
           event.currentTarget
@@ -115,14 +126,14 @@ export function PanelHeader({
             ?.focus();
         }}
       >
-        {(['log', 'worktrees'] as const).map((view) => (
+        {views.map((view) => (
           <button
             key={view}
             role="tab"
             id={view + '-tab'}
             className={view === 'log' ? styles.logTab : undefined}
-            aria-label={view === 'log' ? 'Log' : 'Worktrees'}
-            title={view === 'log' ? logLabel : 'Worktrees'}
+            aria-label={tabNames[view]}
+            title={view === 'log' ? logLabel : tabNames[view]}
             aria-description={view === 'log' ? logLabel : undefined}
             aria-selected={state.activeView === view}
             aria-controls={view + '-panel'}
@@ -143,7 +154,7 @@ export function PanelHeader({
                 )}
               </>
             ) : (
-              'Worktrees'
+              tabNames[view]
             )}
           </button>
         ))}

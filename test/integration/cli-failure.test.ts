@@ -3,7 +3,10 @@ import { join } from 'node:path';
 
 import { expect, test } from 'vitest';
 
-import { installDiagnostics } from '../../src/extension/diagnostics';
+import {
+  diagnostics,
+  installDiagnostics,
+} from '../../src/extension/diagnostics';
 import { GitCli } from '../../src/extension/git/cli';
 import { executeStream } from '../../src/extension/git/cli-stream';
 import { GitPartialCompletion } from '../../src/extension/git/partial-completion';
@@ -27,6 +30,26 @@ async function failure(
 
   throw new Error('The process unexpectedly succeeded.');
 }
+
+test('diagnostics identify buffered and streamed Git commands without logging option values', async (t) => {
+  const fixture = await createFixture({ prefix: 'git-ui diagnostic command ' });
+  const installed = installDiagnostics(() => {});
+
+  t.onTestFinished(async () => {
+    installed.dispose();
+    await fixture.dispose();
+  });
+  const cli = new GitCli(squashAccess(fixture.root));
+  const options = ['-c', 'gitui.test=private-option-value'];
+
+  await cli.run('fixture', [...options, 'cat-file', '-t', 'HEAD']);
+  await cli.stream('fixture', [...options, 'remote'], () => true);
+  const { text } = diagnostics.snapshot();
+
+  expect(text).toContain('git cat-file (command.finished)');
+  expect(text).toContain('git remote (command.finished)');
+  expect(text).not.toMatch(/private-option-value|git other/);
+});
 
 test('buffered and streamed Git failures expose the same transport data and message', async () => {
   const fixture = await createFixture({ prefix: 'git-ui transport failure ' });

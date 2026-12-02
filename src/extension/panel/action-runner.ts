@@ -6,7 +6,7 @@ import type {
 } from '../../shared/messages';
 import type { GitAction } from '../../shared/model';
 import type { GitAdapter } from '../git/adapter';
-import type { ActionPrompts, PanelActions } from './actions';
+import type { ActionPreparation, ActionPrompts, PanelActions } from './actions';
 import {
   isHistoryRewrite,
   offerBranchRestore,
@@ -48,12 +48,12 @@ export async function runPanelAction(
     beginWrite,
     send,
   }: ActionContext,
-  prepared?: Extract<GitAction, { kind: 'update-branch' }>,
+  preparation: ActionPreparation,
 ): Promise<void> {
   if (
     closed() ||
     !options.trusted() ||
-    (prepared
+    (preparation.kind === 'captured'
       ? session.repositoryId !== request.repositoryId
       : !session.current(request.repositoryId, request.generation))
   )
@@ -68,9 +68,10 @@ export async function runPanelAction(
       : null;
 
   try {
-    const reviewed: Awaited<ReturnType<PanelActions['review']>> = prepared
-      ? { action: prepared }
-      : await actions.review(action, request);
+    const reviewed: Awaited<ReturnType<PanelActions['review']>> =
+      preparation.kind === 'captured'
+        ? { action: preparation.action }
+        : await actions.review(preparation.action, request);
     const operation = reviewed.action;
 
     if (!operation) return;
@@ -84,14 +85,17 @@ export async function runPanelAction(
         'The history changed before the commit message could be saved. Select the commit again.',
       );
     let ownsWrite = await beginWrite();
-    const result = await adapter.operate(
-      request.repositoryId,
-      operation,
-      reviewed.context,
-      progress.git,
+    const result = await progress.write(() =>
+      adapter.operate(
+        request.repositoryId,
+        operation,
+        reviewed.context,
+        progress.git,
+      ),
     );
 
-    if (prepared && !ownsWrite() && !closed()) ownsWrite = await beginWrite();
+    if (operation.kind === 'update-branch' && !ownsWrite() && !closed())
+      ownsWrite = await beginWrite();
 
     if (
       !closed() &&
@@ -132,13 +136,19 @@ export async function runPanelAction(
       if (current() && owns()) session.abort.abort();
       await owner.refreshing();
       if (!current() || !owns()) return;
-      do {
-        await refresh();
-      } while (
-        current() &&
-        owns() &&
-        repositoryRefresh.hasPending(request.repositoryId)
-      );
+      const started = performance.now();
+
+      try {
+        do {
+          await refresh();
+        } while (
+          current() &&
+          owns() &&
+          repositoryRefresh.hasPending(request.repositoryId)
+        );
+      } finally {
+        owner.didRefresh(performance.now() - started);
+      }
     };
 
     const restore =
@@ -190,6 +200,7 @@ export async function runPanelAction(
             operations.afterCurrent({
               repositoryId: request.repositoryId,
               requestId: `update-recovery:${request.requestId}`,
+              action: next.kind,
               key: JSON.stringify(next),
               independent: true,
               description: describeLogAction({
@@ -212,11 +223,13 @@ export async function runPanelAction(
 
                 try {
                   const owns = await beginWrite();
-                  const outcome = await adapter.operate(
-                    request.repositoryId,
-                    next,
-                    undefined,
-                    owner.git,
+                  const outcome = await owner.write(() =>
+                    adapter.operate(
+                      request.repositoryId,
+                      next,
+                      undefined,
+                      owner.git,
+                    ),
                   );
 
                   await publishOperationResult(outcome, next.kind, {
@@ -246,6 +259,7 @@ export async function runPanelAction(
           ? operations.afterCurrent({
               repositoryId: request.repositoryId,
               requestId: `restore:${restore.token}`,
+              action: 'restore-branch',
               independent: true,
               description: {
                 label: `Restoring ${restore.name}…`,
@@ -260,7 +274,11 @@ export async function runPanelAction(
                 try {
                   const owns = await beginWrite();
 
-                  await work(() => refreshUntilSettled(owner, owns), owner.git);
+                  await work(
+                    () => refreshUntilSettled(owner, owns),
+                    owner.git,
+                    owner.write,
+                  );
                 } finally {
                   restoring.dispose();
                 }

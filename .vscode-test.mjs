@@ -96,6 +96,8 @@ export default defineConfig([
     mocha: nativeMocha,
     files: [
       'dist/test/vscode/package.test.cjs',
+      'dist/test/vscode/tab-appearance.test.cjs',
+      'dist/test/vscode/debug-report.test.cjs',
       'dist/test/vscode/accessibility.test.cjs',
       'dist/test/vscode/blame.test.cjs',
       'dist/test/vscode/blame-documents.test.cjs',

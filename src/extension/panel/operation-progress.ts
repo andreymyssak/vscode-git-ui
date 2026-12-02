@@ -1,4 +1,5 @@
 import type { PanelBody, RunningLogOperation } from '../../shared/messages';
+import type { OperationResult } from '../../shared/model';
 import { diagnostics } from '../diagnostics';
 
 type Progress = Omit<RunningLogOperation, 'requestId'>;
@@ -12,6 +13,7 @@ type Publication = {
 interface Operation {
   repositoryId: string;
   requestId: string;
+  action?: string;
   description: Pick<Progress, 'label' | 'refIds' | 'section'> | null;
   key?: string;
   independent?: boolean;
@@ -21,7 +23,12 @@ interface Operation {
 
 export interface OperationProgress {
   refreshing(this: void): Promise<void>;
+  didRefresh(this: void, elapsedMs: number): void;
   git(this: void, phase: 'waiting' | 'running'): Promise<void>;
+  write(
+    this: void,
+    perform: () => Promise<OperationResult>,
+  ): Promise<OperationResult>;
 }
 
 interface PendingOperation {
@@ -68,18 +75,27 @@ export class PanelOperations {
   }
 
   async run(operation: Operation): Promise<void> {
-    const { repositoryId, description, work } = operation;
+    const { repositoryId, requestId, action, description, work } = operation;
 
     if (!description)
-      return work({ refreshing: async () => {}, git: async () => {} });
-    const key = operation.key ?? operation.requestId;
+      return work({
+        refreshing: async () => {},
+        didRefresh: () => {},
+        git: async () => {},
+        write: (perform) => perform(),
+      });
+    const key = operation.key ?? requestId;
+    const accepted = performance.now();
     const pending =
       this.pending.get(repositoryId) ?? new Map<string, PendingOperation>();
 
     if (pending.has(key)) {
       diagnostics.record('operation.duplicate', {
         repositoryId,
-        requestId: operation.requestId,
+        requestId,
+        action,
+        area: 'log',
+        outcome: 'superseded',
       });
 
       return;
@@ -87,7 +103,9 @@ export class PanelOperations {
 
     diagnostics.record('operation.accepted', {
       repositoryId,
-      requestId: operation.requestId,
+      requestId,
+      action,
+      area: 'log',
     });
     pending.set(key, { operation, phase: 'queued' });
     this.pending.set(repositoryId, pending);
@@ -107,7 +125,9 @@ export class PanelOperations {
       ...(operation.concurrent ? [] : concurrent),
       ...predecessors,
     ]);
-    const completion = ready.then(() => this.perform(operation, key, release));
+    const completion = ready.then(() =>
+      this.perform(operation, key, accepted, release),
+    );
     const writeCompletion = ready.then(() => writing);
 
     settlements.add(completion);
@@ -142,14 +162,27 @@ export class PanelOperations {
   }
 
   private async perform(
-    { repositoryId, requestId, description, work }: Operation,
+    { repositoryId, requestId, action, description, work }: Operation,
     key: string,
+    accepted: number,
     release: () => void,
   ): Promise<void> {
     if (!description) return;
     const started = performance.now();
+    const metadata = {
+      repositoryId,
+      requestId,
+      action,
+      area: 'log',
+    } satisfies Parameters<typeof diagnostics.record>[1];
+    const queueMs = started - accepted;
+    let outcome: OperationResult['kind'] = 'cancelled';
+    let backend: OperationResult['backend'] | undefined;
+    let writeMs: number | undefined;
+    let refreshMs: number | undefined;
+    let failure: unknown;
 
-    diagnostics.record('operation.started', { repositoryId, requestId });
+    diagnostics.record('operation.started', { ...metadata, queueMs });
     const pending = this.pending.get(repositoryId);
     const entry = pending?.get(key);
     const active =
@@ -168,12 +201,11 @@ export class PanelOperations {
           try {
             await this.publish(repositoryId);
           } finally {
-            diagnostics.record('operation.write-finished', {
-              repositoryId,
-              requestId,
-            });
             release();
           }
+        },
+        didRefresh: (elapsedMs) => {
+          refreshMs = elapsedMs;
         },
         git: async (phase) => {
           if (!active.has(key)) return;
@@ -181,12 +213,46 @@ export class PanelOperations {
           active.set(key, { ...description, requestId, phase });
           await this.publish(repositoryId);
         },
+        write: async (perform) => {
+          const beforeWrite = performance.now();
+
+          try {
+            const result = await perform();
+
+            outcome = result.kind;
+            backend = result.backend;
+
+            return result;
+          } catch (error) {
+            outcome = 'error';
+            failure = error;
+            throw error;
+          } finally {
+            writeMs = performance.now() - beforeWrite;
+            diagnostics.record('operation.write-finished', {
+              ...metadata,
+              writeMs,
+              outcome,
+              backend,
+              error: failure,
+            });
+          }
+        },
       });
+    } catch (error) {
+      outcome = 'error';
+      failure = error;
+      throw error;
     } finally {
       diagnostics.record('operation.finished', {
-        repositoryId,
-        requestId,
-        elapsedMs: performance.now() - started,
+        ...metadata,
+        outcome,
+        backend,
+        error: failure,
+        elapsedMs: performance.now() - accepted,
+        queueMs,
+        writeMs,
+        refreshMs,
       });
       pending?.delete(key);
       active.delete(key);

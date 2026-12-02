@@ -156,6 +156,7 @@ describe('Source Control repository actions', () => {
       for (const name of [
         'Pull',
         'Push',
+        'Force Push',
         'Checkout',
         'Fetch',
         'Branch',
@@ -381,6 +382,15 @@ describe('Source Control repository actions', () => {
       const otherHead = (await other.runGit(['rev-parse', 'HEAD'])).trim();
       const frame = await openSelected(fixture, other);
       const page = await menu(frame);
+      const expectPushNotice = async (name: RegExp) => {
+        await vscode.commands.executeCommand('notifications.showList');
+        try {
+          await expect(page.getByRole('dialog', { name })).toBeVisible();
+        } finally {
+          await vscode.commands.executeCommand('notifications.clearAll');
+          await vscode.commands.executeCommand('notifications.hideList');
+        }
+      };
 
       await activateNativeMenu(
         page.getByRole('menuitem', { name: 'Push', exact: true }),
@@ -397,6 +407,7 @@ describe('Source Control repository actions', () => {
           ).trim(),
         )
         .toBe(outgoing);
+      await expectPushNotice(/^Info: Pushed "main" to "origin\/main"\./);
       await expect(
         frame.getByRole('tab', { name: 'Commit', exact: true }),
       ).toBeEnabled();
@@ -438,6 +449,16 @@ describe('Source Control repository actions', () => {
       await assert.rejects(
         readFile(join(fixture.root, 'incoming.txt')),
         /ENOENT/,
+      );
+      await expect(
+        frame.getByRole('tab', { name: 'Commit', exact: true }),
+      ).toBeEnabled();
+      await menu(frame);
+      await activateNativeMenu(
+        page.getByRole('menuitem', { name: 'Push', exact: true }),
+      );
+      await expectPushNotice(
+        /^Error: Push of "main" to "origin\/main" was rejected\./,
       );
       await expect(
         frame.getByRole('tab', { name: 'Commit', exact: true }),

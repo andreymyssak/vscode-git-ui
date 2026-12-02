@@ -306,6 +306,7 @@ export class PanelController {
     try {
       const body = request.body;
 
+      if (body.kind === 'diagnostics') return;
       if (body.kind === 'trust' || body.kind === 'source-control') {
         await this.options.nativeAction?.(body.kind);
 
@@ -588,19 +589,22 @@ export class PanelController {
     request: PanelRequest,
   ): Promise<void> {
     const epoch = this.repositoryEpoch;
-    const current = queuedActionCurrent(action, this.session);
-    const prepared =
-      action.kind === 'update-branch'
-        ? this.actions!.prepareUpdate(action.refId)
+    const preparation = this.actions!.plan(action);
+    const current =
+      preparation.kind === 'review'
+        ? queuedActionCurrent(preparation.action, this.session)
         : undefined;
 
     await this.operations.run({
       repositoryId: request.repositoryId,
       requestId: request.requestId,
+      action: action.kind,
       description: describeLogAction(action),
       key: JSON.stringify(action),
-      independent: prepared !== undefined,
-      concurrent: prepared !== undefined,
+      independent: preparation.kind === 'captured',
+      concurrent:
+        preparation.kind === 'captured' &&
+        preparation.action.kind === 'update-branch',
       work: async (progress) => {
         if (
           this.closed ||
@@ -608,7 +612,7 @@ export class PanelController {
           epoch !== this.repositoryEpoch
         )
           return;
-        if (!prepared && !current())
+        if (current && !current())
           throw new Error(
             'The target of the queued action changed. Select it and try again.',
           );
@@ -635,7 +639,7 @@ export class PanelController {
             beginWrite: () => this.writes.begin(request.repositoryId),
             send: (body, requestId) => this.send(body, requestId),
           },
-          prepared,
+          preparation,
         );
       },
     });

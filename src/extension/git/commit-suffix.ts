@@ -1,11 +1,14 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { normalize, resolve } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { normalize } from 'node:path';
 
 import type { CommitRangeTarget } from '../../shared/model';
 import { hasErrorCode } from '../../shared/validation';
 import type { GitApiAccess } from './api';
 import type { GitCli } from './cli';
-import { GitRequiresSourceControl } from './working-tree-state';
+import {
+  GitRequiresSourceControl,
+  requireNoGitOperation,
+} from './working-tree-state';
 
 export interface CommitSuffixSnapshot extends CommitRangeTarget {
   oldestToNewest: readonly string[];
@@ -23,15 +26,6 @@ export interface CommitObject {
 type Cli = Pick<GitCli, 'run'>;
 
 const fullObjectIdentity = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i;
-const operationStates = [
-  'MERGE_HEAD',
-  'CHERRY_PICK_HEAD',
-  'REVERT_HEAD',
-  'BISECT_LOG',
-  'rebase-merge',
-  'rebase-apply',
-  'sequencer',
-] as const;
 
 export async function readCommit(
   cli: Cli,
@@ -92,35 +86,6 @@ export async function attachedBranch(cli: Cli, id: string): Promise<string> {
   return reference.slice('refs/heads/'.length);
 }
 
-async function requireNoOperation(
-  cli: Cli,
-  id: string,
-  root: string,
-): Promise<void> {
-  for (const state of operationStates) {
-    const path = (
-      await cli.run(id, [
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-path',
-        state,
-      ])
-    ).replace(/\r?\n$/, '');
-
-    try {
-      await lstat(resolve(root, path));
-    } catch (error) {
-      if (hasErrorCode(error, 'ENOENT')) continue;
-
-      throw error;
-    }
-
-    throw new GitRequiresSourceControl(
-      `Finish the current Git operation (${state}) before squashing commits.`,
-    );
-  }
-}
-
 export async function validateCommitSuffix(
   access: GitApiAccess,
   cli: Cli,
@@ -178,7 +143,7 @@ async function validateSuffix(
       ? normalize(path).toLowerCase()
       : normalize(path);
 
-  await requireNoOperation(cli, id, root);
+  await requireNoGitOperation(cli, id, 'squashing commits');
 
   const branch = await attachedBranch(cli, id);
   const headSha = (

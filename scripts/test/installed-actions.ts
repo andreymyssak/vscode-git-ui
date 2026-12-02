@@ -84,6 +84,8 @@ export async function runInstalledActions({
         const aborts = await require(${JSON.stringify(resolve('dist/test/vscode/acceptance/abort-operation.scenario.cjs'))}).run();
         fs.writeFileSync(${JSON.stringify(progressPath)}, 'branch update scenarios');
         const updates = await require(${JSON.stringify(resolve('dist/test/vscode/acceptance/branch-update.scenario.cjs'))}).run();
+        fs.writeFileSync(${JSON.stringify(progressPath)}, 'force push scenarios');
+        const pushes = await require(${JSON.stringify(resolve('dist/test/vscode/acceptance/force-push.scenario.cjs'))}).run();
         fs.writeFileSync(${JSON.stringify(progressPath)}, 'branch integration and worktree scenarios');
         const passed = [
           ...rollbacks,
@@ -91,6 +93,7 @@ export async function runInstalledActions({
           ...deletions,
           ...aborts,
           ...updates,
+          ...pushes,
           ...await require(${JSON.stringify(resolve('dist/test/vscode/acceptance/branch-actions.scenario.cjs'))}).run(),
         ];
         result = { passed };
@@ -144,9 +147,13 @@ export async function runInstalledActions({
       if (result) {
         if (result.kind === 'failed') throw new Error(result.message);
         for (const name of result.passed) console.log(`Passed: ${name}`);
-        if (result.passed.length !== 27)
-          throw new Error('Expected all twenty-seven installed action cases.');
-        console.log('27 installed action cases passed.');
+        const expectedCases = 30;
+
+        if (result.passed.length !== expectedCases)
+          throw new Error(
+            `Expected all ${expectedCases} installed action cases.`,
+          );
+        console.log(`${expectedCases} installed action cases passed.`);
 
         return;
       }

@@ -109,20 +109,13 @@ test.each(['source-control', 'log'] as const)(
   },
 );
 
-test('a successfully created Git branch stays successful when status refresh fails', async () => {
+test('a branch renamed through Git CLI stays successful when native status refresh fails', async () => {
   const f = await createSquashFixture();
 
   try {
     const repo = configureBranchRepository(f);
 
-    repo.getCommit = async () => ({
-      hash: f.c,
-      parents: [],
-      message: 'Fixture',
-    });
-    Object.defineProperty(repo, 'state', {
-      value: { HEAD: { type: 0, name: 'main', commit: f.c }, mergeChanges: [] },
-    });
+    await f.runGit(['branch', 'research-before', f.a]);
     repo.status = async () => {
       throw new Error('Injected refresh failure');
     };
@@ -132,20 +125,21 @@ test('a successfully created Git branch stays successful when status refresh fai
       f.cli,
       dialogs,
     )('fixture', {
-      kind: 'branch-from-commit',
-      sha: f.c,
+      kind: 'rename-branch',
+      refId: 'refs/heads/research-before',
+      expectedSha: f.a,
       name: 'research-success',
     });
     const actualSha = (
       await f.runGit(['rev-parse', 'refs/heads/research-success'])
     ).trim();
 
-    expect(actualSha).toBe(f.c);
-    expect(result.kind).toBe('success');
-    if (result.kind !== 'success')
-      throw new Error('Expected a successful branch creation');
-    expect(result.message).toContain('Created branch "research-success".');
-    expect(result.message).toContain('could not refresh');
+    expect(actualSha).toBe(f.a);
+    expect(result).toMatchObject({
+      kind: 'success',
+      backend: 'cli',
+      message: expect.stringContaining('could not refresh'),
+    });
   } finally {
     await f.dispose();
   }

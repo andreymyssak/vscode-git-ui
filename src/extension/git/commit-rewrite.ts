@@ -109,7 +109,9 @@ export async function validateRewriteRange(
       'This range is in known remote history. Published commits cannot be rewritten here.',
     );
   const commits = oldestToNewest.map((sha) => objects.get(sha)!);
-  const head = await readCommit(cli, id, target.expectedHeadSha);
+  const head =
+    objects.get(target.expectedHeadSha) ??
+    (await readCommit(cli, id, target.expectedHeadSha));
 
   if ((await realpath(access.repository(id).rootUri.fsPath)) !== root)
     throw new Error('Repository root changed. Select the commits again.');

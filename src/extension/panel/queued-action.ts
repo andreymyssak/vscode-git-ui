@@ -1,25 +1,19 @@
-import type { UserAction } from '../../shared/messages';
+import type { ReviewedAction } from './actions';
 import type { QuerySession } from './queries';
 
 /** Freeze displayed targets; a queued intent must never adopt replacement history. */
 export function queuedActionCurrent(
-  action: UserAction,
+  action: ReviewedAction,
   session: QuerySession,
 ): () => boolean {
   const snapshot = () => {
-    const refIds =
-      'refIds' in action
-        ? action.refIds
-        : 'refId' in action && action.refId
-          ? [action.refId]
-          : [];
-    const references = refIds.map((id) => {
-      const ref = session.refs.get(id);
+    const ref =
+      'refId' in action && action.refId
+        ? session.refs.get(action.refId)
+        : undefined;
 
-      // Optional counts/upstreams can arrive after the displayed target is usable.
-      // Update captures and validates its upstream separately before queuing.
-      return ref ? [ref.id, ref.sha] : null;
-    });
+    // Optional tracking counts can arrive after the displayed target is usable.
+    const reference = ref ? [ref.id, ref.sha] : null;
     const head = [
       session.repositoryInfo?.branch,
       session.repositoryInfo?.headSha,
@@ -53,18 +47,15 @@ export function queuedActionCurrent(
         ];
       case 'merge-branch':
       case 'rebase-branch':
-        return [head, references];
+        return [head, reference];
       case 'create-worktree':
-        return action.refId ? references : head;
-      case 'update-branch':
+        return action.refId ? reference : head;
       case 'checkout':
       case 'create-branch':
       case 'create-branch-checkout':
       case 'rename-branch':
-      case 'delete-branch':
-      case 'delete-branches':
       case 'copy-branch':
-        return references;
+        return reference;
       case 'fetch-all':
         return null;
       default: {

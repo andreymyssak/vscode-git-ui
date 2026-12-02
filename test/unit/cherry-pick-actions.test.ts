@@ -43,7 +43,10 @@ test('native cherry-pick range uses the whole owned selection in reversed histor
     commitSelectionCount: 2,
   });
 
-  assert.ok(request?.body.kind === 'action');
+  assert.ok(
+    request?.body.kind === 'action' &&
+      request.body.action.kind === 'cherry-pick-commits',
+  );
   const actions = new PanelActions({} as GitAdapter, session, {});
   const reviewed = await actions.review(request.body.action, request);
 

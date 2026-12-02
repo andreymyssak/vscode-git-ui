@@ -1,6 +1,11 @@
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import * as vscode from 'vscode';
 
+import {
+  diagnostics,
+  installDiagnostics,
+} from '../../src/extension/diagnostics';
+import type { SourceControlBackend } from '../../src/extension/git/source-control/index';
 import { SourceControlService } from '../../src/extension/source-control/service';
 import type {
   SourceControlDraftAck,
@@ -39,6 +44,7 @@ const host = vi.hoisted(() => {
       stashes: async () => [],
       operation: async () => [],
       status: async () => {},
+      push: vi.fn<SourceControlBackend['push']>(async () => null),
       headCommit: vi.fn(async () => ({
         hash: 'a'.repeat(40),
         message: 'Previous commit',
@@ -74,7 +80,7 @@ vi.mock('vscode', () => ({
       toString: () => `file:///repo/${parts.join('/')}`,
     }),
   },
-  ProgressLocation: { SourceControl: 1 },
+  ProgressLocation: { SourceControl: 1, Notification: 2 },
   window: {
     withProgress: async (_options: unknown, work: () => Promise<void>) =>
       work(),
@@ -121,6 +127,67 @@ async function fixture() {
 
   return { service, states, acks };
 }
+
+test('Source Control records the action and its separate write and refresh timings', async (t) => {
+  const installed = installDiagnostics(() => {});
+  const { service } = await fixture();
+  const read =
+    deferred<Awaited<ReturnType<typeof host.backend.workingChanges>>>();
+  const changes = vi
+    .spyOn(host.backend, 'workingChanges')
+    .mockImplementation(() => read.promise);
+  const report = () => diagnostics.snapshot().text;
+
+  t.onTestFinished(() => {
+    read.resolve([]);
+    changes.mockRestore();
+    service.dispose();
+    installed.dispose();
+  });
+  await service.handle({ kind: 'commit', repositoryId: 'repo' });
+  expect(report()).toMatch(
+    /commit \(operation\.write-finished\) {2}OK .*write=\d+ms.*area=source-control/,
+  );
+  expect(report()).not.toContain('commit (operation.finished)');
+  read.resolve([]);
+  await vi.waitFor(() =>
+    expect(report()).toMatch(
+      /commit \(operation\.finished\) {2}OK elapsed=\d+ms.*refresh=\d+ms.*area=source-control/,
+    ),
+  );
+  expect(report()).not.toMatch(/sample\.txt|My commit/);
+});
+
+test.each([
+  { outcome: 'cancelled', result: null },
+  {
+    outcome: 'unverified',
+    result: {
+      kind: 'unverified' as const,
+      branch: 'main',
+      upstream: 'origin/main',
+    },
+  },
+])(
+  'Source Control records a $outcome push without a success outcome',
+  async ({ outcome, result }) => {
+    const installed = installDiagnostics(() => {});
+    const { service } = await fixture();
+
+    onTestFinished(() => {
+      service.dispose();
+      installed.dispose();
+    });
+    host.backend.push.mockResolvedValueOnce(result);
+    await service.handle({ kind: 'push', repositoryId: 'repo' });
+
+    expect(diagnostics.snapshot().text).toMatch(
+      new RegExp(
+        `push \\(operation\\.write-finished\\) {2}${outcome} .*area=source-control`,
+      ),
+    );
+  },
+);
 
 test('a running write leaves other repositories and view navigation available', async (t) => {
   const { service, states } = await fixture();
@@ -289,7 +356,7 @@ for (const { amend, title } of [
 
     expect(states.at(-1)).toMatchObject({
       busy: true,
-      activity: { repositoryId: 'repo', title },
+      activity: { repositoryId: 'repo', title, kind: 'commit' },
     });
     contexts.resolve();
     await pending;
@@ -302,6 +369,60 @@ for (const { amend, title } of [
     await Promise.resolve();
     expect(states).toHaveLength(completed);
   });
+
+test('Push stays visible in VS Code notifications until Git confirms the result', async (t) => {
+  const { service, states } = await fixture();
+  const result = deferred<{
+    kind: 'pushed';
+    branch: string;
+    upstream: string;
+  }>();
+  const pushed = {
+    kind: 'pushed',
+    branch: 'main',
+    upstream: 'origin/main',
+  } as const;
+  const progress = vi.spyOn(vscode.window, 'withProgress');
+  const notice = vi.spyOn(vscode.window, 'showInformationMessage');
+  const status = vi.spyOn(host.backend, 'status');
+  const changes = vi.spyOn(host.backend, 'workingChanges');
+
+  host.backend.push.mockImplementationOnce(() => result.promise);
+  const pending = service.handle({ kind: 'push', repositoryId: 'repo' });
+
+  t.onTestFinished(async () => {
+    result.resolve(pushed);
+    await pending;
+    progress.mockRestore();
+    notice.mockRestore();
+    status.mockRestore();
+    changes.mockRestore();
+    service.dispose();
+  });
+  expect(states.at(-1)).toMatchObject({
+    busy: true,
+    activity: { repositoryId: 'repo', title: 'Pushing commits…', kind: 'push' },
+  });
+  await vi.waitFor(() =>
+    expect(progress).toHaveBeenCalledWith(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Pushing commits…',
+      },
+      expect.any(Function),
+    ),
+  );
+  expect(notice).not.toHaveBeenCalled();
+  result.resolve(pushed);
+  await pending;
+  expect(notice).toHaveBeenCalledWith(
+    'Pushed "main" to "origin/main".',
+    'Dismiss',
+  );
+  expect(states.at(-1)?.busy).toBe(false);
+  await vi.waitFor(() => expect(changes).toHaveBeenCalled());
+  expect(status).not.toHaveBeenCalled();
+});
 
 test('Amend publishes its last-commit read activity and clears it after loading the message', async (t) => {
   const { service, states } = await fixture();
@@ -439,6 +560,7 @@ test.each([
   '',
   { repositoryId: 'repo', title: 1 },
   { repositoryId: '', title: 'Loading…' },
+  { repositoryId: 'repo', title: 'Pushing…', kind: 'unknown' },
 ])('rejects malformed inline activity from the host: %j', async (activity) => {
   const { service, states } = await fixture();
 

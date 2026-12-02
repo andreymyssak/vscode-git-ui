@@ -67,6 +67,7 @@ export interface SourceControlRepository {
 export interface SourceControlActivity {
   repositoryId: string;
   title: string;
+  kind?: 'commit' | 'push';
 }
 
 export interface SourceControlState {
@@ -101,6 +102,7 @@ type SelectedFileAction =
 export const sourceControlRepositoryActions = [
   'pull',
   'push',
+  'force-push',
   'fetch',
   'checkout-branch',
   'new-branch',

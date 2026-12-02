@@ -7,7 +7,9 @@ import type {
   StashFile,
   WorkingFile,
 } from '../../../shared/source-control';
-import { getGitApi } from '../api';
+import { isRecord } from '../../../shared/validation';
+import { sourceControlInput } from '../../changes/prompts';
+import { getGitApi, type GitRef, type GitRepository } from '../api';
 import { backgroundRead } from '../background-read';
 import { updateCheckout } from '../branch-update-target';
 import {
@@ -24,12 +26,50 @@ import {
   type FileWriteAction,
   prepareFileAction,
 } from './prepared-file-action';
+import { prepareForcePush } from './prepared-force-push';
 import { prepareRollback } from './prepared-rollback';
 import { prepareStash } from './prepared-stash';
 import { createRepositoryAccess } from './repository';
 import { readSelectedPatch, validateSelectedPatch } from './selected-patch';
 import { readStashes, readStashFiles } from './stashes';
 import { readWorkingChanges } from './working-changes';
+
+function observedPush(before: GitRef | undefined, repository: GitRepository) {
+  const after = repository.state.HEAD;
+  const upstream = after?.upstream;
+
+  if (
+    before?.type !== 0 ||
+    !before.name ||
+    !before.commit ||
+    after?.name !== before.name ||
+    after.commit !== before.commit ||
+    !upstream ||
+    upstream.remote === '.' ||
+    (before.upstream &&
+      (before.upstream.remote !== upstream.remote ||
+        before.upstream.name !== upstream.name))
+  )
+    return null;
+
+  const remote = repository.state.remotes.find(
+    ({ name }) => name === upstream.remote,
+  );
+
+  return {
+    // A push error handler can resolve the API call after handling a refusal.
+    // A tracking tip that already matched HEAD tells us nothing about this push.
+    kind:
+      before.upstream?.commit !== upstream.commit &&
+      upstream.commit === before.commit &&
+      remote?.fetchUrl &&
+      remote.pushUrl === remote.fetchUrl
+        ? ('pushed' as const)
+        : ('unverified' as const),
+    branch: before.name,
+    upstream: `${upstream.remote}/${upstream.name}`,
+  };
+}
 
 export async function createSourceControlBackend(signal?: AbortSignal) {
   const access = await getGitApi(signal);
@@ -46,15 +86,76 @@ export async function createSourceControlBackend(signal?: AbortSignal) {
     status: (id: string) => repositories.lease(id).current().status(),
     prepareBranchCreation: (id: string) =>
       prepareBranchCreation(repositories.lease(id), id),
+    prepareForcePush: (id: string) =>
+      prepareForcePush(repositories.lease(id), id),
+    async push({ id, beforeWrite }: { id: string; beforeWrite: () => void }) {
+      const lease = repositories.lease(id);
+      const outcome = await lease.write(
+        beforeWrite,
+        async (_cli, repository) => {
+          const head = repository.state.HEAD;
+          const upstream = head?.upstream;
+
+          if (
+            head?.type !== 0 ||
+            !head.name ||
+            !head.commit ||
+            !upstream ||
+            upstream.remote === '.'
+          )
+            return null;
+          if (upstream.remote.startsWith('-'))
+            throw new Error('Rename the configured remote before pushing.');
+          try {
+            await repository.push(
+              upstream.remote,
+              `refs/heads/${head.name}:refs/heads/${upstream.name}`,
+            );
+          } catch (error) {
+            const target = `"${head.name}" to "${upstream.remote}/${upstream.name}"`;
+
+            throw new Error(
+              isRecord(error) && error.gitErrorCode === 'PushRejected'
+                ? `Push of ${target} was rejected. Check Git Output for details.`
+                : `Could not push ${target}. Check Git Output for details.`,
+              { cause: error },
+            );
+          }
+
+          return (
+            observedPush(head, repository) ?? {
+              kind: 'unverified' as const,
+              branch: head.name,
+              upstream: `${upstream.remote}/${upstream.name}`,
+            }
+          );
+        },
+      );
+
+      if (outcome) return outcome;
+
+      // Native Publish can prompt. Acquire input before the linked-worktree lock.
+      return sourceControlInput(() =>
+        lease.write(beforeWrite, async (_cli, repository) => {
+          const head = repository.state.HEAD;
+
+          await vscode.commands.executeCommand('git.push', lease.root);
+
+          return observedPush(head, repository);
+        }),
+      );
+    },
     repositoryAction(options: {
       id: string;
-      kind: Exclude<SourceControlRepositoryAction, 'new-branch'>;
+      kind: Exclude<
+        SourceControlRepositoryAction,
+        'new-branch' | 'push' | 'force-push'
+      >;
       beforeWrite: () => void;
     }) {
       const lease = repositories.lease(options.id);
       const commands = {
         pull: 'git.pull',
-        push: 'git.push',
         fetch: 'git.fetch',
         'checkout-branch': 'git.checkout',
         'new-branch-checkout': 'git.branch',
@@ -69,10 +170,7 @@ export async function createSourceControlBackend(signal?: AbortSignal) {
         'delete-tag': 'git.deleteTag',
         'delete-remote-tag': 'git.deleteRemoteTag',
         'push-tags': 'git.pushTags',
-      } satisfies Record<
-        Exclude<SourceControlRepositoryAction, 'new-branch'>,
-        string
-      >;
+      } satisfies Record<typeof options.kind, string>;
 
       return lease.write(options.beforeWrite, async () => {
         // The native Git command owns its picker, confirmations and completion.

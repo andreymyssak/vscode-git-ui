@@ -4,7 +4,7 @@ import { createStore } from 'zustand/vanilla';
 import { normalizeHistoryFilters } from '@contracts/history-filters';
 import { readHistoryPresentation } from '@contracts/history-presentation';
 import type { RequestBody } from '@contracts/messages';
-import type { RestorableView } from '@contracts/model';
+import type { PanelView, RestorableView } from '@contracts/model';
 import type { LogIntent } from '@webview/pages/log';
 import type { BrowserBridge } from '@webview/shared/api';
 
@@ -20,7 +20,7 @@ export interface BrowserSession {
   mount(this: void): () => void;
   request(this: void, body: RequestBody): string;
   onLogIntent(this: void, intent: LogIntent): void;
-  setActiveView(this: void, view: 'log' | 'worktrees'): void;
+  setActiveView(this: void, view: PanelView): void;
 }
 export function createBrowserSession(bridge: BrowserBridge): BrowserSession {
   const saved = readSaved(bridge.getState());
@@ -258,7 +258,7 @@ export function createBrowserSession(bridge: BrowserBridge): BrowserSession {
     }
   };
 
-  const setActiveView = (view: 'log' | 'worktrees') => {
+  const setActiveView = (view: PanelView) => {
     restorePending = false;
     const next = update({ kind: 'view', view });
 

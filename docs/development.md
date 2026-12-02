@@ -40,7 +40,9 @@ npm run package
 
 Install `.artifacts/git-ui-native.vsix` through **Extensions: Install from VSIX...**. The package command builds the extension, creates the VSIX with Microsoft's `@vscode/vsce`, and verifies its contents. Runtime assets and licenses ship through an explicit allowlist; tests, agent tools and development dependencies stay outside it.
 
-For operation and refresh diagnostics, run **Git UI: Show Output** from the Command Palette to open the native Git UI log. Choose Debug for that channel to include read, command and queue timings. Entries omit raw paths, arguments, file contents and commit messages.
+Open **Git UI → Debug** to see up to 600 recent diagnostics from this VS Code session. New entries replace the oldest ones once the buffer fills. **Copy diagnostic report** copies the latest report in the same compact format, with environment information, outcomes and timings for Git commands, queue waits and refreshes. Raw paths, arguments, file contents and commit messages stay out of the report. **Git UI: Show Output** opens the native log with JSON entries. Set that channel to Debug to include read, command and queue timings.
+
+**Force Push** requires one configured push URL and uses Git's credential helpers or SSH configuration. For repositories with a config-defined `pre-push` hook, run the command from Git so the hook receives the configured remote name.
 
 ## Try the example repository
 

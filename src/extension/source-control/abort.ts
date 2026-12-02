@@ -30,7 +30,7 @@ export async function abortOperation({
     presentation.label.replace('…', ''),
   );
 
-  if (choice !== presentation.label.replace('…', '')) return;
+  if (choice !== presentation.label.replace('…', '')) return 'cancelled';
   await prepared.write({
     beforeWrite,
     protectionPaths: () =>

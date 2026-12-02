@@ -19,3 +19,4 @@ export { PathHint } from './file-tree/PathHint';
 export { Icon } from './icon/Icon';
 export { ProgressBar } from './progress/ProgressBar';
 export { SplitHandle } from './split-handle/SplitHandle';
+export { default as workbenchTabs } from './workbench-tabs/WorkbenchTabs.module.css';

@@ -3,14 +3,17 @@ import * as vscode from 'vscode';
 import { dirtySelectedDocuments } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import type { SourceControlModel } from './model';
-import { requireLiveRepository } from './writes';
+import {
+  requireLiveRepository,
+  type SourceControlWriteOutcome,
+} from './writes';
 
 export async function rollbackChanges(options: {
   runtime: SourceControlBackend;
   model: SourceControlModel;
   id: string;
   paths: readonly string[];
-}): Promise<void> {
+}): Promise<SourceControlWriteOutcome> {
   const { runtime, model, id, paths } = options;
 
   requireLiveRepository(runtime, model, id);
@@ -45,7 +48,7 @@ export async function rollbackChanges(options: {
     ...(hasNew ? [removeNew] : []),
   );
 
-  if (answer !== 'Rollback' && answer !== removeNew) return;
+  if (answer !== 'Rollback' && answer !== removeNew) return 'cancelled';
   await prepared.write({
     deleteNewFiles: answer === removeNew,
     useTrash,

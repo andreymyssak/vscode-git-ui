@@ -5,7 +5,7 @@ import type {
   SourceControlState,
   SourceControlTab,
 } from '@contracts/source-control';
-import { ProgressBar } from '@webview/shared/ui';
+import { ProgressBar, workbenchTabs } from '@webview/shared/ui';
 
 import { revealSection } from '../model/change-groups';
 import { folderKey, messageHeightLimits, readView } from '../model/view-state';
@@ -175,7 +175,10 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
       })}
     >
       <ProgressBar active={!!state?.busy || !!state?.activity} />
-      <header className={styles.header} title={activity || undefined}>
+      <header
+        className={`${styles.header} ${workbenchTabs.bar}`}
+        title={activity || undefined}
+      >
         <div
           role="tablist"
           aria-label="Source Control views"
@@ -279,6 +282,10 @@ export function SourceControlPage({ bridge }: { bridge: SourceControlBridge }) {
           key={repository?.info.id ?? 'no-repository'}
           repository={repository}
           busy={!state || state.busy}
+          committing={
+            state?.activity?.kind === 'commit' &&
+            state.activity.repositoryId === repository?.info.id
+          }
           generating={state?.generating ?? false}
           messageHeight={view.messageHeight}
           onMessageHeightChange={(messageHeight) =>

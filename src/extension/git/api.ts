@@ -65,7 +65,7 @@ export interface GitRepository {
     options?: { threeWay?: boolean; reverse?: boolean },
   ): Promise<void>;
   getBranch(name: string): Promise<GitRef>;
-  getRefs(query: { pattern?: string }): Promise<GitRef[]>;
+  getRefs(query: { pattern?: string | string[] }): Promise<GitRef[]>;
   log(options?: GitLogOptions): Promise<GitCommit[]>;
   getCommit(ref: string): Promise<GitCommit>;
   getConfig(key: string): Promise<string>;
@@ -88,6 +88,7 @@ export interface GitRepository {
     remote?: string;
     ref?: string;
   }): Promise<void>;
+  push(remote?: string, refspec?: string): Promise<void>;
   setBranchUpstream(name: string, upstream: string): Promise<void>;
 }
 export interface GitAPI extends GitApiInitialization {

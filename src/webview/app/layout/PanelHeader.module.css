@@ -17,10 +17,6 @@
 .header [role='tab'] {
   height: 100%;
   padding: 0 10px;
-  border-radius: 0;
-}
-.header [role='tab'][aria-selected='true'] {
-  border-bottom: 2px solid var(--vscode-panelTitle-activeBorder, #007fd4);
 }
 .context {
   flex: 1;

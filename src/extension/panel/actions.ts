@@ -118,6 +118,19 @@ export async function publishOperationResult(
 
 type ActionRequest = Pick<Request<unknown>, 'repositoryId' | 'generation'>;
 
+type CapturedBranchAction = Extract<
+  GitAction,
+  { kind: 'update-branch' | 'checkout' | 'delete-branch' | 'delete-branches' }
+>;
+
+export type ReviewedAction = Exclude<
+  UserAction,
+  { kind: 'update-branch' | 'delete-branch' | 'delete-branches' }
+>;
+export type ActionPreparation =
+  | { kind: 'captured'; action: CapturedBranchAction }
+  | { kind: 'review'; action: ReviewedAction };
+
 /** Converts displayed identities and native prompt answers into a write target. */
 export class PanelActions {
   constructor(
@@ -126,7 +139,9 @@ export class PanelActions {
     private readonly prompts: ActionPrompts,
   ) {}
 
-  prepareUpdate(refId: string): Extract<GitAction, { kind: 'update-branch' }> {
+  private prepareUpdate(
+    refId: string,
+  ): Extract<GitAction, { kind: 'update-branch' }> {
     const ref = this.session.refs.get(refId);
 
     if (ref?.kind !== 'local' || !ref.tracking || ref.tracking.behind === null)
@@ -142,8 +157,63 @@ export class PanelActions {
     };
   }
 
+  /** These branch actions can use the displayed ref while the next graph loads. */
+  plan(action: UserAction): ActionPreparation {
+    if (action.kind === 'update-branch')
+      return { kind: 'captured', action: this.prepareUpdate(action.refId) };
+    if (action.kind === 'delete-branch' || action.kind === 'delete-branches')
+      return { kind: 'captured', action: this.prepareBranchDeletion(action) };
+    if (action.kind === 'checkout') {
+      const ref = this.session.refs.get(action.refId);
+
+      // A remote checkout still needs a picker for its local destination.
+      if (ref?.kind === 'local')
+        return {
+          kind: 'captured',
+          action: { kind: action.kind, refId: ref.id, expectedSha: ref.sha },
+        };
+    }
+
+    return { kind: 'review', action };
+  }
+
+  private prepareBranchDeletion(
+    action: { refId: string } | { refIds: readonly string[] },
+  ): Extract<GitAction, { kind: 'delete-branch' | 'delete-branches' }> {
+    if ('refId' in action) {
+      const ref = this.session.refs.get(action.refId);
+
+      if (!ref) throw new Error('Select a reference from the current history.');
+      if (ref.kind !== 'local')
+        throw new Error('Select a local branch for this operation.');
+      if (ref.name === this.session.repositoryInfo?.branch)
+        throw new Error(
+          'The current branch cannot be deleted. Check out another branch first.',
+        );
+
+      return { kind: 'delete-branch', refId: ref.id, expectedSha: ref.sha };
+    }
+
+    if (!isBranchDeletionSelection(action.refIds))
+      throw new Error('Select between 2 and 400 distinct local branches.');
+    const branches = action.refIds.map((refId) => {
+      const ref = this.session.refs.get(refId);
+
+      if (
+        !ref ||
+        ref.kind !== 'local' ||
+        ref.name === this.session.repositoryInfo?.branch
+      )
+        throw new Error('Select local branches other than the current branch.');
+
+      return { refId: ref.id, expectedSha: ref.sha };
+    });
+
+    return { kind: 'delete-branches', branches };
+  }
+
   async review(
-    action: UserAction,
+    action: ReviewedAction,
     request: Request<RequestBody>,
   ): Promise<{ action: GitAction | null; context?: AbortSignal }> {
     if (action.kind === 'cherry-pick-files' || action.kind === 'revert-files') {
@@ -312,30 +382,9 @@ export class PanelActions {
   }
 
   async prepare(
-    action: UserAction,
+    action: ReviewedAction,
     request: ActionRequest,
   ): Promise<GitAction | null> {
-    if (action.kind === 'delete-branches') {
-      if (!isBranchDeletionSelection(action.refIds))
-        throw new Error('Select between 2 and 400 distinct local branches.');
-      const branches = action.refIds.map((refId) => {
-        const ref = this.session.refs.get(refId);
-
-        if (
-          !ref ||
-          ref.kind !== 'local' ||
-          ref.name === this.session.repositoryInfo?.branch
-        )
-          throw new Error(
-            'Select local branches other than the current branch.',
-          );
-
-        return { refId: ref.id, expectedSha: ref.sha };
-      });
-
-      return { kind: 'delete-branches', branches };
-    }
-
     if (
       action.kind === 'delete-worktrees' ||
       action.kind === 'squash-commits' ||
@@ -504,27 +553,14 @@ export class PanelActions {
       };
     }
 
-    if (action.kind === 'update-branch') {
-      return this.prepareUpdate(ref.id);
-    }
-
     if (action.kind === 'copy-branch') {
       await this.prompts.copyText?.(ref.name);
 
       return null;
     }
 
-    if (action.kind === 'rename-branch' || action.kind === 'delete-branch') {
-      if (ref.kind !== 'local')
-        throw new Error('Select a local branch for this operation.');
-      if (
-        action.kind === 'delete-branch' &&
-        ref.name === this.session.repositoryInfo?.branch
-      )
-        throw new Error(
-          'The current branch cannot be deleted. Check out another branch first.',
-        );
-    }
+    if (action.kind === 'rename-branch' && ref.kind !== 'local')
+      throw new Error('Select a local branch for this operation.');
 
     if (
       action.kind === 'create-branch' ||
@@ -542,9 +578,6 @@ export class PanelActions {
 
       return { kind: action.kind, refId: ref.id, expectedSha: ref.sha, name };
     }
-
-    if (action.kind === 'delete-branch')
-      return { kind: 'delete-branch', refId: ref.id, expectedSha: ref.sha };
 
     return { kind: 'checkout', refId: ref.id, expectedSha: ref.sha };
   }
@@ -565,6 +598,9 @@ export function offerBranchRestore(
       work: (
         refresh?: () => Promise<void>,
         progress?: (phase: 'waiting' | 'running') => Promise<void>,
+        write?: (
+          perform: () => Promise<OperationResult>,
+        ) => Promise<OperationResult>,
       ) => Promise<void>,
     ): Promise<void>;
   },
@@ -583,6 +619,7 @@ export function offerBranchRestore(
       const restore = async (
         refresh = options.refresh,
         progress?: (phase: 'waiting' | 'running') => Promise<void>,
+        write = (perform: () => Promise<OperationResult>) => perform(),
       ) => {
         if (!options.trusted()) {
           await options.reportActionError?.(
@@ -592,14 +629,16 @@ export function offerBranchRestore(
           return;
         }
 
-        const restored = await options.adapter.operate(
-          repositoryId,
-          {
-            kind: 'restore-branch',
-            token,
-          },
-          undefined,
-          progress,
+        const restored = await write(() =>
+          options.adapter.operate(
+            repositoryId,
+            {
+              kind: 'restore-branch',
+              token,
+            },
+            undefined,
+            progress,
+          ),
         );
 
         if (restored.kind === 'error' || restored.kind === 'conflict')

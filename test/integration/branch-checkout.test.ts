@@ -7,7 +7,7 @@ import { createSquashFixture } from '../fixtures/squash-repository';
 
 function checkoutFixture(fixture: SquashFixture) {
   const repo = fixture.access.repository('fixture');
-  const patterns: (string | undefined)[] = [];
+  const patterns: Parameters<typeof repo.getRefs>[0]['pattern'][] = [];
   let statusRefreshes = 0;
 
   repo.checkout = async (name) => {
@@ -23,7 +23,7 @@ function checkoutFixture(fixture: SquashFixture) {
     const output = await fixture.runGit([
       'for-each-ref',
       '--format=%(refname)%00%(objectname)',
-      ...(pattern ? [pattern] : []),
+      ...[pattern ?? []].flat(),
     ]);
 
     return output.split('\n').flatMap((line): GitRef[] => {
@@ -58,7 +58,7 @@ test('native checkout reads only its requested branch and validates it before wr
   ).resolves.toMatchObject({ kind: 'success', backend: 'api' });
   expect((await fixture.runGit(['symbolic-ref', 'HEAD'])).trim()).toBe(refId);
   expect(patterns).toEqual([refId, refId]);
-  expect(statusRefreshes()).toBe(1);
+  expect(statusRefreshes()).toBe(0);
 });
 
 test('command-line checkout still refreshes the native repository model', async (t) => {

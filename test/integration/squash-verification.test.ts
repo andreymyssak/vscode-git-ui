@@ -7,10 +7,23 @@ test('postflight returns the exact single replacement with the original final tr
   const fixture = await createSquashFixture();
 
   t.onTestFinished(() => fixture.dispose());
+  const objectReads = new Map<string, number>();
+  const cli = {
+    executablePath: fixture.cli.executablePath,
+    run(...args: Parameters<typeof fixture.cli.run>) {
+      const [command, mode, sha] = args[1];
+
+      if (command === 'cat-file' && mode === 'commit' && sha)
+        objectReads.set(sha, (objectReads.get(sha) ?? 0) + 1);
+
+      return fixture.cli.run(...args);
+    },
+  };
+
   try {
     const snapshot = await validateSquash(
       fixture.access,
-      fixture.cli,
+      cli,
       'fixture',
       fixture.target,
     );
@@ -28,8 +41,11 @@ test('postflight returns the exact single replacement with the original final tr
     await fixture.runGit(['update-ref', 'refs/heads/main', replacement]);
     const before = await fixture.state();
 
-    expect(await verifySquash(fixture.cli, 'fixture', snapshot)).toBe(
-      replacement,
+    expect(await verifySquash(cli, 'fixture', snapshot)).toBe(replacement);
+    expect(objectReads).toStrictEqual(
+      new Map(
+        [fixture.a, fixture.b, fixture.c, replacement].map((sha) => [sha, 1]),
+      ),
     );
     expect(await fixture.state()).toStrictEqual(before);
     expect(

@@ -8,7 +8,7 @@ import type { WorkingFile } from '../../../shared/source-control';
 import { hasErrorCode } from '../../../shared/validation';
 import { createWorktreeIdentityResolver } from '../worktree-identity';
 import type { BeforeWrite, RepositoryLease } from './repository';
-import { readWorkingChanges } from './working-changes';
+import { readWorkingChanges, readWorkingSnapshot } from './working-changes';
 import { pathsOverlap } from './working-paths';
 
 export type FileWriteAction =
@@ -181,38 +181,116 @@ export async function prepareFileAction(
       throw new Error(
         'Invalid changed file path. Refresh and review your selection.',
       );
-  const selectionState = async () => {
-    const head = await lease.cli
-      .run(id, ['rev-parse', '--verify', 'HEAD'])
-      .catch(async () =>
-        lease.cli.run(id, ['symbolic-ref', '--quiet', 'HEAD']),
-      );
-    const branch = await lease.cli
+  const checksIndex = kind === 'stage-files' || kind === 'unstage-files';
+  const symbolicBranch = () =>
+    lease.cli
       .run(id, ['symbolic-ref', '--quiet', 'HEAD'])
-      .catch((error: unknown) => {
-        if (!hasErrorCode(error, 1)) throw error;
+      .then((ref) => ref.replace(/\r?\n$/, ''));
+  const symbolicBranchOrDetached = () =>
+    symbolicBranch().catch((error: unknown) => {
+      if (!hasErrorCode(error, 1)) throw error;
 
-        return null;
-      });
-    const index =
-      kind === 'stage-files' || kind === 'unstage-files'
-        ? await lease.cli.run(id, [
-            'ls-files',
-            '--stage',
-            '-v',
-            '-z',
-            '--',
-            ...paths.map((path) => `:(literal)${path}`),
-          ])
-        : null;
+      return null;
+    });
+  const checkoutState = async () => {
+    if (checksIndex) {
+      const [head, ref, extra] = (
+        await lease.cli.run(id, [
+          'rev-parse',
+          '--revs-only',
+          'HEAD',
+          '--symbolic-full-name',
+          'HEAD',
+        ])
+      )
+        .replace(/\r?\n$/, '')
+        .split(/\r?\n/);
 
-    return {
-      hasHead: !head.startsWith('refs/'),
-      fingerprint: JSON.stringify([head, branch, index]),
-    };
+      if (
+        extra === undefined &&
+        head !== undefined &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
+      ) {
+        if (ref === 'HEAD') return { head, branch: null };
+        if (ref?.startsWith('refs/heads/') && ref !== 'refs/heads/HEAD')
+          return { head, branch: ref };
+      }
+
+      // Use the full symbolic ref for an unborn or ambiguous HEAD.
+      const branch = await symbolicBranchOrDetached();
+      const target = branch ?? 'HEAD';
+      const resolved = await lease.cli.run(id, [
+        'rev-parse',
+        '--revs-only',
+        target,
+      ]);
+
+      return { head: resolved.trimEnd() || null, branch };
+    }
+
+    const head = (
+      await lease.cli
+        .run(id, ['rev-parse', '--verify', 'HEAD'])
+        .catch(symbolicBranch)
+    ).trimEnd();
+    const branch = await symbolicBranchOrDetached();
+
+    return { head, branch };
   };
 
-  const capturedState = await selectionState();
+  const selectedIndex = () =>
+    lease.cli.run(id, [
+      'ls-files',
+      '--stage',
+      '-v',
+      '-z',
+      '--',
+      ...paths.map((path) => `:(literal)${path}`),
+    ]);
+  const checkoutChanged = () =>
+    new Error(
+      'The checked-out branch, HEAD or staged files changed. Refresh and review the selected files.',
+    );
+  const [capturedCheckout, indexBeforeStatus] = await Promise.all([
+    checkoutState(),
+    checksIndex ? selectedIndex() : null,
+  ]);
+  const readStagePreparation = async () => {
+    const {
+      head,
+      branch,
+      files: current,
+    } = await readWorkingSnapshot(lease.cli, id);
+    // Git shortens refs/heads/ and prints (detached) as a marker. A valid
+    // branch name can be spelled the same as either of those outputs.
+    const ref =
+      branch === '(detached)' ||
+      branch === '(unknown)' ||
+      branch.startsWith('refs/')
+        ? await symbolicBranchOrDetached()
+        : `refs/heads/${branch}`;
+
+    if (ref !== capturedCheckout.branch) throw checkoutChanged();
+    if (head !== capturedCheckout.head) {
+      // `status` can use another ref named HEAD when the checkout is unborn.
+      const actual = await checkoutState();
+
+      if (actual.head !== capturedCheckout.head || actual.branch !== ref)
+        throw checkoutChanged();
+    }
+
+    if ((await selectedIndex()) !== indexBeforeStatus) throw checkoutChanged();
+
+    return current;
+  };
+
+  const preparation = checksIndex ? await readStagePreparation() : null;
+  const capturedState = JSON.stringify([
+    capturedCheckout.head,
+    capturedCheckout.branch,
+    indexBeforeStatus,
+  ]);
+
   const requireSavedSelection = async () => {
     if (kind !== 'delete-files' && kind !== 'stage-files') return;
     const protectedPaths = options.protectionPaths();
@@ -235,9 +313,9 @@ export async function prepareFileAction(
       );
   };
 
-  const requireSelection = async () => {
+  const requireSelection = async (captured?: readonly WorkingFile[]) => {
     lease.current();
-    const current = await readWorkingChanges(lease.cli, id);
+    const current = captured ?? (await readWorkingChanges(lease.cli, id));
 
     if (
       files.some(
@@ -250,10 +328,15 @@ export async function prepareFileAction(
       throw new Error(
         'Selected files changed. Refresh and review them before continuing.',
       );
-    if ((await selectionState()).fingerprint !== capturedState.fingerprint)
-      throw new Error(
-        'The checked-out branch, HEAD or staged files changed. Refresh and review the selected files.',
-      );
+    if (!captured) {
+      // Check the checkout after reading status, before examining the final index.
+      const { head, branch } = await checkoutState();
+      const index = checksIndex ? await selectedIndex() : null;
+
+      if (JSON.stringify([head, branch, index]) !== capturedState)
+        throw checkoutChanged();
+    }
+
     if (
       (kind === 'stage-files' || kind === 'unstage-files') &&
       current.some(
@@ -279,7 +362,7 @@ export async function prepareFileAction(
     lease.current();
   };
 
-  await requireSelection();
+  await requireSelection(preparation ?? undefined);
   await requireSavedSelection();
   const identities = await Promise.all(
     kind === 'unstage-files'
@@ -367,7 +450,7 @@ export async function prepareFileAction(
               const args =
                 kind === 'stage-files'
                   ? ['add', '-A']
-                  : capturedState.hasHead
+                  : capturedCheckout.head !== null
                     ? ['reset', '-q', 'HEAD']
                     : ['rm', '--cached', '-r'];
 

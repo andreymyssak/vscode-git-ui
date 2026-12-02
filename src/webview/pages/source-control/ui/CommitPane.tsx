@@ -18,6 +18,7 @@ import { SourceControlToolbar } from './SourceControlToolbar';
 export function CommitPane({
   repository,
   busy,
+  committing,
   generating,
   bridge,
   collapsed,
@@ -32,6 +33,7 @@ export function CommitPane({
 }: {
   repository: SourceControlRepository | null;
   busy: boolean;
+  committing: boolean;
   generating: boolean;
   bridge: SourceControlBridge;
   collapsed: readonly string[];
@@ -342,13 +344,24 @@ export function CommitPane({
                   type="button"
                   className={styles.primary}
                   disabled={!canWrite}
+                  aria-busy={committing || undefined}
                   aria-label={repository ? destinationLabel : 'Commit'}
                   aria-describedby={helpId}
                   onClick={submit}
                 >
-                  <Icon name="check" />
+                  <Icon
+                    name={
+                      committing ? 'loading codicon-modifier-spin' : 'check'
+                    }
+                  />
                   <span className={styles.commitLabel}>
-                    {amending ? 'Amend Commit' : 'Commit'}
+                    {committing
+                      ? amending
+                        ? 'Amending'
+                        : 'Committing'
+                      : amending
+                        ? 'Amend Commit'
+                        : 'Commit'}
                     {repository && (amending ? ' on' : ' to')}
                   </span>
                   {repository && (

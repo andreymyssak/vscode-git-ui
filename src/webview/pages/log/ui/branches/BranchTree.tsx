@@ -232,6 +232,14 @@ export function BranchTree({
       finish?.();
     };
   }, [nodes, expansion, memory, current, selectedRefIds, reveal]);
+  const active = operation ? [operation, ...(operation.concurrent ?? [])] : [];
+  const waiting = [
+    ...active.filter((item) => item.phase === 'waiting'),
+    ...(operation?.queued ?? []),
+  ];
+  const running = active.filter((item) => item.phase === 'running');
+  const pendingWrites = [...running, ...waiting];
+
   const draw = (node: BranchNode): React.ReactElement => {
     const ref = node.reference;
     const contextIds =
@@ -250,34 +258,28 @@ export function BranchTree({
     const selected = ref
       ? selectedRefIds.includes(ref.id)
       : !selectedRefIds.length && node.id === current;
-    const active = operation
-      ? [operation, ...(operation.concurrent ?? [])]
-      : [];
-    const waiting = [
-      ...active.filter((item) => item.phase === 'waiting'),
-      ...(operation?.queued ?? []),
-    ].find(
+    const waitingForRef = waiting.find(
       (item) =>
         ref &&
         (item.section ?? 'branches') === 'branches' &&
         item.refIds.includes(ref.id),
     );
-    const running = active.find(
+    const runningForRef = running.find(
       (item) =>
         ref &&
-        item.phase === 'running' &&
         (item.section ?? 'branches') === 'branches' &&
         item.refIds.includes(ref.id),
     );
-    const progress = running
-      ? running.label
-      : waiting
-        ? `Queued: ${waiting.label}`
+    const progress = runningForRef
+      ? runningForRef.label
+      : waitingForRef
+        ? `Queued: ${waitingForRef.label}`
         : null;
-    const pending = [...active, ...(operation?.queued ?? [])];
     const targetBusy =
       !referencesReady ||
-      pending.some((item) => item.refIds.some((id) => contextIds.includes(id)));
+      pendingWrites.some((item) =>
+        item.refIds.some((id) => contextIds.includes(id)),
+      );
     const context = ref
       ? {
           webviewSection: 'branch',

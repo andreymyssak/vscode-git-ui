@@ -86,12 +86,23 @@ function fixture() {
 }
 
 test('Source Control announces the current action and clears it after completion', () => {
-  const { state, emit } = fixture();
+  const { state, emit, send } = fixture();
+  const button = screen.getByRole('button', { name: 'Commit to main' });
+
+  fireEvent.click(button);
+  expect(send).toHaveBeenLastCalledWith({
+    kind: 'commit',
+    repositoryId: 'repo',
+  });
 
   emit({
     ...state,
     busy: true,
-    activity: { repositoryId: 'repo', title: 'Committing checked files…' },
+    activity: {
+      repositoryId: 'repo',
+      title: 'Committing checked files…',
+      kind: 'commit',
+    },
   });
   expect(
     screen.getByRole('status', { name: 'Source Control activity' }),
@@ -99,9 +110,10 @@ test('Source Control announces the current action and clears it after completion
   expect(
     screen.getByRole('region', { name: 'Source Control' }),
   ).toHaveAttribute('aria-busy', 'true');
-  expect(
-    screen.getByRole('button', { name: /^Commit(?: to |$)/ }),
-  ).toBeDisabled();
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute('aria-busy', 'true');
+  expect(button.querySelector('.codicon-loading')).toBeVisible();
+  expect(button).toHaveTextContent('Committing');
   emit(state);
   expect(
     screen.queryByRole('status', { name: 'Source Control activity' }),
@@ -109,6 +121,8 @@ test('Source Control announces the current action and clears it after completion
   expect(
     screen.getByRole('region', { name: 'Source Control' }),
   ).toHaveAttribute('aria-busy', 'false');
+  expect(button).toBeEnabled();
+  expect(button.querySelector('.codicon-loading')).toBeNull();
 });
 
 test('Amend announces read activity while keeping file inclusion and the draft editable', () => {

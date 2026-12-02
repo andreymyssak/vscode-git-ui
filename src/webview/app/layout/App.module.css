@@ -5,6 +5,12 @@
   min-width: 620px;
   overflow: hidden;
 }
+:global(body[data-tab-style='connected']) .app {
+  background: var(
+    --vscode-panel-background,
+    var(--vscode-editor-background, #181818)
+  );
+}
 .page {
   display: flex;
   flex-direction: column;

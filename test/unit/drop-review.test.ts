@@ -45,7 +45,11 @@ for (const choice of [
       commitSelectionCount: 1,
     });
 
-    assert.ok(request?.body.kind === 'action');
+    assert.ok(
+      request?.body.kind === 'action' &&
+        request.body.action.kind === 'drop-commits',
+    );
+    const { action } = request.body;
     const adapter = {
       prepareDrop: async () => {
         if (choice === 'failed-preflight') throw new Error('Published');
@@ -61,13 +65,7 @@ for (const choice of [
         return choice !== 'cancel';
       },
     });
-    const review = () =>
-      actions.review(
-        request.body.kind === 'action'
-          ? request.body.action
-          : { kind: 'fetch-all' },
-        request,
-      );
+    const review = () => actions.review(action, request);
 
     if (choice === 'failed-preflight' || choice === 'change-selection')
       await expect(review()).rejects.toThrow(
