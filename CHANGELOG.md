@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/andreymyssak/vscode-git-ui/compare/v0.6.0...v0.6.1) (2026-12-02)
+
+### Bug Fixes
+
+- **debug:** show failed Git action details and copy them separately ([1e1d360](https://github.com/andreymyssak/vscode-git-ui/commit/1e1d3606d86f514330c8a9789b12989ef998809d))
+- **log:** allow branch updates past removed detached worktrees ([5395403](https://github.com/andreymyssak/vscode-git-ui/commit/5395403521527c8b01398b2f6479ef5014e9bc27))
+
 ## [0.6.0](https://github.com/andreymyssak/vscode-git-ui/compare/v0.5.1...v0.6.0) (2026-12-02)
 
 ### Features
