@@ -6,6 +6,10 @@
 
 - add copyable Debug reports and Force Push, match VS Code tabs, and speed up checkout and commits ([36a14ea](https://github.com/andreymyssak/vscode-git-ui/commit/36a14eaa643bdb704119ee1dd715bb95e014e53e))
 
+### Bug Fixes
+
+- **log:** keep selected file previews opening during background refresh ([8b59583](https://github.com/andreymyssak/vscode-git-ui/commit/8b595838f6985ab26fc2a957c9dd3d4727e4d6ec))
+
 ## [0.5.1](https://github.com/andreymyssak/vscode-git-ui/compare/v0.5.0...v0.5.1) (2026-12-02)
 
 ### Performance Improvements
