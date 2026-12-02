@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1](https://github.com/andreymyssak/vscode-git-ui/compare/v0.5.0...v0.5.1) (2026-12-02)
+
+### Performance Improvements
+
+- overlap branch updates and speed up diffs and stash restores ([8d51b01](https://github.com/andreymyssak/vscode-git-ui/commit/8d51b01b49218ec3794480366770071d50689632))
+
 ## [0.5.0](https://github.com/andreymyssak/vscode-git-ui/compare/v0.4.2...v0.5.0) (2026-10-16)
 
 ### Features
