@@ -68,6 +68,30 @@ test('a burst of unchanged status events shares one fresh reference snapshot', a
   expect(reads).toBe(2);
 });
 
+test('reordering distinct ref names that collate equally keeps history current', async () => {
+  const composed: GitRef = { type: 0, name: 'café', commit: 'a'.repeat(40) };
+  const decomposed: GitRef = { ...composed, name: 'cafe\u0301' };
+  let refs = [composed, decomposed];
+  let changes = 0;
+  const observation = historyChangeFilter(
+    {
+      state: { HEAD: undefined, worktrees: [], remotes: [] },
+      getRefs: async () => refs,
+    },
+    () => {
+      changes++;
+    },
+  );
+
+  await observation.settled();
+  refs = [decomposed, composed];
+  await observation.check();
+  expect(changes).toBe(0);
+  refs = [{ ...decomposed, commit: 'b'.repeat(40) }, composed];
+  await observation.check();
+  expect(changes).toBe(1);
+});
+
 test('events during an active read take a final fresh snapshot before settling', async () => {
   const held = deferred<GitRef[]>();
   const started = deferred<void>();

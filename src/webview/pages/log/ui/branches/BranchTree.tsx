@@ -250,8 +250,11 @@ export function BranchTree({
     const selected = ref
       ? selectedRefIds.includes(ref.id)
       : !selectedRefIds.length && node.id === current;
+    const active = operation
+      ? [operation, ...(operation.concurrent ?? [])]
+      : [];
     const waiting = [
-      ...(operation?.phase === 'waiting' ? [operation] : []),
+      ...active.filter((item) => item.phase === 'waiting'),
       ...(operation?.queued ?? []),
     ].find(
       (item) =>
@@ -259,17 +262,19 @@ export function BranchTree({
         (item.section ?? 'branches') === 'branches' &&
         item.refIds.includes(ref.id),
     );
-    const running =
-      ref &&
-      operation?.phase === 'running' &&
-      (operation.section ?? 'branches') === 'branches' &&
-      operation.refIds.includes(ref.id);
+    const running = active.find(
+      (item) =>
+        ref &&
+        item.phase === 'running' &&
+        (item.section ?? 'branches') === 'branches' &&
+        item.refIds.includes(ref.id),
+    );
     const progress = running
-      ? operation.label
+      ? running.label
       : waiting
         ? `Queued: ${waiting.label}`
         : null;
-    const pending = operation ? [operation, ...(operation.queued ?? [])] : [];
+    const pending = [...active, ...(operation?.queued ?? [])];
     const targetBusy =
       !referencesReady ||
       pending.some((item) => item.refIds.some((id) => contextIds.includes(id)));

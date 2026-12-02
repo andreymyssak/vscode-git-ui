@@ -150,11 +150,6 @@ export class SourceControlService implements vscode.Disposable {
     nativePrompt = false,
   ): Promise<void> {
     if (this.disposed) return;
-    if (this.model.busy) {
-      if (request.kind === 'ready') this.publish();
-
-      return;
-    }
 
     try {
       if (isRepositoryAction(request)) {
@@ -247,6 +242,7 @@ export class SourceControlService implements vscode.Disposable {
         }
 
         case 'check': {
+          if (this.model.isWriting(request.repositoryId)) return;
           const repo = this.model.requireRepository(request.repositoryId);
 
           this.model.workingFiles(request.repositoryId, request.paths);
@@ -259,6 +255,7 @@ export class SourceControlService implements vscode.Disposable {
         }
 
         case 'message':
+          if (this.model.isWriting(request.repositoryId)) return;
           this.model.requireRepository(request.repositoryId);
           this.amendGeneration++;
           this.cancelGeneration();
@@ -282,11 +279,11 @@ export class SourceControlService implements vscode.Disposable {
 
           return;
         case 'generate':
-          await this.generate(request.repositoryId);
-
-          return;
         case 'amend':
-          await this.amend(request.repositoryId, request.enabled);
+          if (this.model.isWriting(request.repositoryId)) return;
+          if (request.kind === 'amend')
+            await this.amend(request.repositoryId, request.enabled);
+          else await this.generate(request.repositoryId);
 
           return;
         case 'commit':
@@ -455,7 +452,7 @@ export class SourceControlService implements vscode.Disposable {
     this.visible = visible;
     if (this.disposed) return;
     if (!visible) this.refreshCompletion.dispose();
-    else if (this.refreshes.pending && !this.model.busy)
+    else if (this.refreshes.pending)
       await this.refreshCompletion.run(() => this.refreshChanges());
     else this.publish();
   }
@@ -533,7 +530,9 @@ export class SourceControlService implements vscode.Disposable {
         return;
       }
 
-      const targets = this.refreshes.take(infos, known);
+      const targets = this.refreshes.take(infos, known, (id) =>
+        this.model.isWriting(id),
+      );
 
       this.readProgress.begin(targets);
       if (this.preferredRepositoryId && ids.has(this.preferredRepositoryId))
@@ -564,7 +563,7 @@ export class SourceControlService implements vscode.Disposable {
   private scheduleRefresh(id?: string): void {
     if (this.disposed) return;
     this.refreshes.queue(id);
-    if (this.model.busy || !this.visible) return;
+    if (!this.visible || (id !== undefined && this.model.isWriting(id))) return;
     this.refreshCompletion.schedule(() => this.refreshChanges());
   }
 
@@ -583,8 +582,8 @@ export class SourceControlService implements vscode.Disposable {
                 this.amendGeneration++;
                 this.cancelGeneration();
                 this.model.repositories.delete(event.repositoryId);
-                if (this.model.activity?.repositoryId === event.repositoryId)
-                  this.model.activity = null;
+                this.readProgress.cancel(event.repositoryId);
+                this.model.clearAmendActivity(event.repositoryId);
               }
 
               this.scheduleRefresh(event?.repositoryId);
@@ -609,7 +608,7 @@ export class SourceControlService implements vscode.Disposable {
     };
 
     this.cancelGeneration();
-    this.model.activity = activity;
+    this.model.amendActivity = activity;
     this.publish();
     const isCurrent = () =>
       !this.disposed &&
@@ -623,8 +622,8 @@ export class SourceControlService implements vscode.Disposable {
     } catch (error) {
       if (isCurrent()) throw error;
     } finally {
-      if (this.model.activity === activity) {
-        this.model.activity = null;
+      if (this.model.amendActivity === activity) {
+        this.model.amendActivity = null;
         this.publish();
       }
     }
@@ -643,9 +642,10 @@ export class SourceControlService implements vscode.Disposable {
       model: this.model,
       reads: this.readProgress,
       beforeWrite: () => {
-        this.amendGeneration++;
+        if (id === this.model.repositoryId) this.amendGeneration++;
         this.refreshes.invalidate(id);
-        this.cancelGeneration();
+        this.model.clearAmendActivity(id);
+        if (id === this.generationRepositoryId) this.cancelGeneration();
       },
       initialize: () => this.initialize(),
       closed: () => this.disposed,

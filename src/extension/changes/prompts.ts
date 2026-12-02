@@ -3,6 +3,20 @@ import * as vscode from 'vscode';
 import type { WorkingFile } from '../../shared/source-control';
 import { showOperationError } from '../native/operation-feedback';
 
+let pendingInput = Promise.resolve();
+
+/** VS Code shows one quick input at a time. */
+export function sourceControlInput<T>(show: () => PromiseLike<T>): Promise<T> {
+  const result = pendingInput.then(show);
+
+  pendingInput = result.then(
+    () => {},
+    () => {},
+  );
+
+  return result;
+}
+
 export function messagePrompt(options: {
   title: string;
   prompt: string;
@@ -12,7 +26,7 @@ export function messagePrompt(options: {
   return new Promise((resolve) => {
     const input = vscode.window.createInputBox();
     const subscriptions: vscode.Disposable[] = [];
-    let accepted = false;
+    let accepted: string | undefined;
 
     input.title = options.title;
     input.prompt = options.prompt;
@@ -31,16 +45,15 @@ export function messagePrompt(options: {
           return;
         }
 
-        accepted = true;
-        resolve(input.value);
+        accepted = input.value;
         input.hide();
       }),
     );
     subscriptions.push(
       input.onDidHide(() => {
-        if (!accepted) resolve(undefined);
         for (const subscription of subscriptions) subscription.dispose();
         input.dispose();
+        resolve(accepted);
       }),
     );
     input.show();

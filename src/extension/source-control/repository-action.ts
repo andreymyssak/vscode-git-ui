@@ -3,6 +3,7 @@ import type {
   SourceControlRequest,
 } from '../../shared/source-control';
 import { isSourceControlRepositoryAction } from '../../shared/source-control';
+import { sourceControlInput } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import { askBranchName } from '../native/dialogs';
 import type { SourceControlModel } from './model';
@@ -44,20 +45,31 @@ export async function runRepositoryAction(options: {
 }): Promise<void> {
   const { runtime, model, request } = options;
   const id = request.repositoryId;
-  const beforeWrite = () => requireLiveRepository(runtime, model, id);
+  const repository = requireLiveRepository(runtime, model, id);
+  const beforeWrite = () => {
+    if (requireLiveRepository(runtime, model, id) !== repository)
+      throw new Error('The repository changed. Select it again.');
+  };
 
   if (request.kind === 'new-branch') {
     const branch = await runtime.prepareBranchCreation(id);
-    const name = await askBranchName();
+    const name = await sourceControlInput(() => {
+      beforeWrite();
+
+      return askBranchName();
+    });
 
     if (name !== null) await branch.write({ name, beforeWrite });
 
     return;
   }
 
-  return runtime.repositoryAction({
-    id,
-    kind: request.kind,
-    beforeWrite,
+  const kind = request.kind;
+
+  return sourceControlInput(() => {
+    beforeWrite();
+
+    // VS Code's Git command may open its own native picker.
+    return runtime.repositoryAction({ id, kind, beforeWrite });
   });
 }

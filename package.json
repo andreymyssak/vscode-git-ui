@@ -324,7 +324,7 @@
         "command": "gitUI.refresh-changes",
         "title": "Refresh Changes",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy",
+        "enablement": "isWorkspaceTrusted",
         "icon": "$(refresh)"
       },
       {
@@ -357,14 +357,14 @@
         "command": "gitUI.show-changes",
         "title": "Stash Changes…",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy",
+        "enablement": "isWorkspaceTrusted",
         "icon": "$(archive)"
       },
       {
         "command": "gitUI.open-stash-change",
         "title": "Open Saved Changes",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.apply-stash",
@@ -406,7 +406,7 @@
         "command": "gitUI.copy-relative-path",
         "title": "Copy Relative Path",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.rollback-selected",
@@ -486,25 +486,25 @@
         "command": "gitUI.reveal-in-explorer",
         "title": "Reveal in Explorer View",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.reveal-in-os.mac",
         "title": "Reveal in Finder",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.reveal-in-os.windows",
         "title": "Reveal in File Explorer",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.reveal-in-os.linux",
         "title": "Open Containing Folder",
         "category": "Git UI",
-        "enablement": "isWorkspaceTrusted && !gitUI.sourceControlBusy"
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "gitUI.pull",

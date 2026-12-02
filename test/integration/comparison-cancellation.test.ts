@@ -69,7 +69,7 @@ test.each(['signal', 'no signal'])(
   },
 );
 
-test('the final consumer releases an unabortable parent read without a late comparison', async () => {
+test('the final consumer releases an unabortable parent diagnostic after a failed comparison', async () => {
   const f = await createSquashFixture();
   const entered = deferred<void>();
   const held = deferred<GitCommit>();
@@ -90,7 +90,7 @@ test('the final consumer releases an unabortable parent read without a late comp
   };
 
   repo.diffBetween = async () => {
-    comparisons++;
+    if (++comparisons === 1) throw new Error('Native comparison failed.');
 
     return [];
   };
@@ -108,8 +108,8 @@ test('the final consumer releases an unabortable parent read without a late comp
     held.resolve({ hash: f.b, parents: [], message: 'Obsolete parent' });
     await new Promise<void>((resolve) => setImmediate(resolve));
     await expect(changes('fixture', f.c, f.b)).resolves.toEqual([]);
-    expect(parents).toBe(2);
-    expect(comparisons).toBe(1);
+    expect(parents).toBe(1);
+    expect(comparisons).toBe(2);
   } finally {
     held.resolve({ hash: f.b, parents: [], message: 'Parent' });
     await first;

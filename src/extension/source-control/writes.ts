@@ -5,13 +5,14 @@ import {
   dirtySelectedDocuments,
   messagePrompt,
   saveSelectedDocuments,
+  sourceControlInput,
 } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import { showOperationInfo } from '../native/operation-feedback';
 import type { SourceControlModel } from './model';
 
 export function requireLiveRepository(
-  runtime: SourceControlBackend,
+  runtime: Pick<SourceControlBackend, 'root'>,
   model: SourceControlModel,
   id: string,
 ) {
@@ -92,11 +93,15 @@ export async function writeChanges(options: {
   let message = kind === 'commit' ? model.draft(id) : 'Changes';
 
   if (kind === 'stash') {
-    const answer = await vscode.window.showInputBox({
-      title: 'Stash Selected Files',
-      prompt: `${repo.info.label}: ${files.length} ${label} ${files.length === 1 ? 'file' : 'files'}. Stash name`,
-      value: 'Changes',
-      ignoreFocusOut: true,
+    const answer = await sourceControlInput(async () => {
+      if (requireLiveRepository(runtime, model, id) !== repo) return;
+
+      return vscode.window.showInputBox({
+        title: 'Stash Selected Files',
+        prompt: `${repo.info.label}: ${files.length} ${label} ${files.length === 1 ? 'file' : 'files'}. Stash name`,
+        value: 'Changes',
+        ignoreFocusOut: true,
+      });
     });
 
     if (answer === undefined) return;
@@ -104,14 +109,18 @@ export async function writeChanges(options: {
   }
 
   if (!message.trim() && kind === 'commit' && options.nativePrompt) {
-    const answer = await messagePrompt({
-      title: 'Commit Selected Files',
-      prompt: `${repo.info.label}: ${files.length} ${label} ${files.length === 1 ? 'file' : 'files'}. Commit message`,
-      draft: message,
-      onDraft: (value) => {
-        model.setDraft(id, value);
-        options.publish();
-      },
+    const answer = await sourceControlInput(async () => {
+      if (requireLiveRepository(runtime, model, id) !== repo) return;
+
+      return messagePrompt({
+        title: 'Commit Selected Files',
+        prompt: `${repo.info.label}: ${files.length} ${label} ${files.length === 1 ? 'file' : 'files'}. Commit message`,
+        draft: message,
+        onDraft: (value) => {
+          model.setDraft(id, value);
+          options.publish();
+        },
+      });
     });
 
     if (answer === undefined) return;

@@ -40,11 +40,8 @@ export function historyChangeFilter(
       return JSON.stringify({
         ...metadata,
         shallow: ancestry,
-        refs: refs
-          .map(ref)
-          .sort((left, right) =>
-            JSON.stringify(left).localeCompare(JSON.stringify(right)),
-          ),
+        // Git ref names that collate equally can still identify different refs.
+        refs: refs.map((value) => JSON.stringify(ref(value))).sort(),
       });
     }, owner.signal).catch(() => null);
   };

@@ -15,7 +15,7 @@ export async function toggleAmend({
   enabled: boolean;
   isCurrent?: () => boolean;
 }): Promise<void> {
-  if (!isCurrent() || model.busy) return;
+  if (!isCurrent() || model.isWriting(id)) return;
   const repo = requireLiveRepository(runtime, model, id);
 
   if (!enabled) {
@@ -28,7 +28,7 @@ export async function toggleAmend({
   const mode = repo.commitMode;
   const unchanged = () =>
     isCurrent() &&
-    !model.busy &&
+    !model.isWriting(id) &&
     model.repositories.get(id)?.commitMode === mode &&
     model.draft(id) === draft;
 

@@ -26,12 +26,15 @@ export interface Result<T> {
   generation: number;
   body: T;
 }
-export interface ActiveLogOperation {
+export interface RunningLogOperation {
   requestId: string;
   label: string;
   refIds: string[];
   phase: 'waiting' | 'running' | 'refreshing';
   section?: 'branches' | 'history' | 'worktrees';
+}
+export interface ActiveLogOperation extends RunningLogOperation {
+  concurrent?: RunningLogOperation[];
   queued?: Pick<ActiveLogOperation, 'label' | 'refIds' | 'section'>[];
 }
 export type SetupState =

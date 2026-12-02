@@ -89,6 +89,67 @@ test('Update publishes progress before a slow Git operation and ignores repeated
   expect(f.sent.at(-1)?.body).toEqual(progress('finished'));
 });
 
+test('a second branch updates while the first fetch and its progress stay active', async (t) => {
+  const f = fixture();
+  const first = deferred<OperationResult>();
+  const second = deferred<OperationResult>();
+  const secondRef = 'refs/heads/topic';
+  const success = { kind: 'success', backend: 'api' } satisfies OperationResult;
+  const gate = vi.fn(async (action: string) =>
+    action === secondRef ? second.promise : first.promise,
+  );
+
+  f.adapter.history = async () => ({
+    ...history,
+    refs: [
+      ...history.refs,
+      { ...history.refs[0]!, id: secondRef, name: 'topic' },
+    ],
+  });
+  f.adapter.operate = async (_id, action) => {
+    if (action.kind !== 'update-branch') throw new Error('Expected Update');
+
+    return gate(action.refId);
+  };
+
+  await f.controller.selectRepository('one');
+  const updates = [f.controller.handle(f.request(update))];
+
+  t.onTestFinished(async () => {
+    first.resolve(success);
+    second.resolve(success);
+    await Promise.allSettled(updates);
+    f.controller.dispose();
+  });
+  await vi.waitFor(() => expect(gate).toHaveBeenCalledOnce());
+  updates.push(
+    f.controller.handle({
+      ...f.request({
+        kind: 'action',
+        action: { kind: 'update-branch', refId: secondRef },
+      }),
+      requestId: 'topic-update',
+    }),
+  );
+  await vi.waitFor(() => expect(gate).toHaveBeenCalledWith(secondRef));
+  const latestProgress = () =>
+    f.sent.filter(({ body }) => body.kind === 'operation-progress').at(-1)
+      ?.body;
+
+  expect(latestProgress()).toMatchObject({
+    operation: {
+      refIds: [secondRef],
+      concurrent: [{ refIds: ['refs/heads/main'], phase: 'running' }],
+    },
+  });
+  second.resolve(success);
+  await updates[1];
+  expect(latestProgress()).toEqual(progress('running'));
+  first.resolve(success);
+  await updates[0];
+  expect(latestProgress()).toEqual(progress('finished'));
+});
+
 test('Update keeps progress through a slow history refresh and coalesces repository events', async (t) => {
   const reportActionError = vi.fn(async () => {});
   const f = fixture(true, true, { reportActionError });

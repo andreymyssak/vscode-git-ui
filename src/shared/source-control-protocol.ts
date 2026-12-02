@@ -285,6 +285,12 @@ function operation(value: unknown): value is SourceControlOperation {
   );
 }
 
+function activity(value: unknown): boolean {
+  return (
+    isRecord(value) && identity(value.repositoryId) && identity(value.title)
+  );
+}
+
 function state(value: unknown): value is SourceControlState {
   return (
     isRecord(value) &&
@@ -298,9 +304,10 @@ function state(value: unknown): value is SourceControlState {
     typeof value.busy === 'boolean' &&
     (value.activity === undefined ||
       value.activity === null ||
-      (isRecord(value.activity) &&
-        identity(value.activity.repositoryId) &&
-        identity(value.activity.title))) &&
+      activity(value.activity)) &&
+    (value.backgroundActivities === undefined ||
+      (Array.isArray(value.backgroundActivities) &&
+        value.backgroundActivities.every(activity))) &&
     typeof value.generating === 'boolean' &&
     (value.reveal === null ||
       (isRecord(value.reveal) &&

@@ -28,8 +28,15 @@ const update = (name: string) => ({
     refId: `refs/heads/${name}`,
   },
 });
+const remove = (name: string) => ({
+  kind: 'action' as const,
+  action: {
+    kind: 'delete-branch' as const,
+    refId: `refs/heads/${name}`,
+  },
+});
 
-test('another branch can queue while Update runs, without overlapping writes or repeating clicks', async (t) => {
+test('a branch deletion queues behind Update without overlapping writes or repeating clicks', async (t) => {
   const f = fixture();
   const first = deferred<OperationResult>();
   const started = deferred<void>();
@@ -56,8 +63,8 @@ test('another branch can queue while Update runs, without overlapping writes or 
     f.controller.dispose();
   });
   await started.promise;
-  pending.push(f.controller.handle(f.request(update('second'))));
-  await f.controller.handle(f.request(update('second')));
+  pending.push(f.controller.handle(f.request(remove('second'))));
+  await f.controller.handle(f.request(remove('second')));
   expect(writes).toHaveLength(1);
   await vi.waitFor(() =>
     expect(f.sent.map((message) => message.body)).toContainEqual({
@@ -65,7 +72,7 @@ test('another branch can queue while Update runs, without overlapping writes or 
       operation: expect.objectContaining({
         queued: [
           {
-            label: 'Updating second…',
+            label: 'Deleting second…',
             refIds: ['refs/heads/second'],
             section: 'branches',
           },
@@ -78,9 +85,10 @@ test('another branch can queue while Update runs, without overlapping writes or 
   expect(f.sent.some((message) => message.body.kind === 'details')).toBe(true);
   first.resolve({ kind: 'success', backend: 'api' });
   await Promise.all(pending);
-  expect(
-    writes.map((action) => action.kind === 'update-branch' && action.refId),
-  ).toEqual(['refs/heads/first', 'refs/heads/second']);
+  expect(writes.map((action) => 'refId' in action && action.refId)).toEqual([
+    'refs/heads/first',
+    'refs/heads/second',
+  ]);
   expect(f.sent.at(-1)?.body).toEqual({
     kind: 'operation-progress',
     operation: null,
@@ -119,7 +127,7 @@ for (const change of ['target', 'repository', 'trust', 'dispose'] as const)
     };
 
     await f.controller.selectRepository('one');
-    const pending = [f.controller.handle(f.request(update('first')))];
+    const pending = [f.controller.handle(f.request(remove('first')))];
 
     t.onTestFinished(async () => {
       first.resolve({
@@ -131,16 +139,7 @@ for (const change of ['target', 'repository', 'trust', 'dispose'] as const)
       f.controller.dispose();
     });
     await started.promise;
-    const next =
-      change === 'target'
-        ? {
-            kind: 'action' as const,
-            action: {
-              kind: 'delete-branch' as const,
-              refId: 'refs/heads/second',
-            },
-          }
-        : update('second');
+    const next = change === 'target' ? remove('second') : update('second');
 
     pending.push(f.controller.handle(f.request(next)));
     // A repeated request is deduplicated; queue feedback publishes independently.

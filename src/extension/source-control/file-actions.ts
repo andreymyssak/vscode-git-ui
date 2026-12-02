@@ -87,6 +87,7 @@ export async function inspectWorkingFiles(options: {
   const root = runtime.root(id);
 
   if (request.kind === 'resolve-conflicts') {
+    if (model.isWriting(id)) return;
     const current = await runtime.workingChanges(id);
 
     for (const file of files) {

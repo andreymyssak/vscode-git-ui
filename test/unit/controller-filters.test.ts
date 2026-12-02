@@ -37,6 +37,26 @@ test('explicit refresh invalidates repository history before reading a new snaps
   expect(calls).toStrictEqual(['invalidate:one', 'history']);
   f.controller.dispose();
 });
+
+test('Log refresh skips the worktree list until the Worktrees view requests it', async (t) => {
+  const f = fixture();
+  let worktreeReads = 0;
+
+  t.onTestFinished(() => f.controller.dispose());
+  f.adapter.worktrees = async () => {
+    worktreeReads++;
+
+    return [];
+  };
+
+  await f.controller.selectRepository('one');
+  await f.controller.refresh();
+  expect(worktreeReads).toBe(0);
+  await f.controller.handle(f.request({ kind: 'worktrees' }, 'one', 2));
+  await f.controller.refresh();
+  expect(worktreeReads).toBe(2);
+});
+
 test('changes to other open repositories update the chooser without revoking current history or selection', async (t) => {
   let published!: () => void;
   const updated = new Promise<void>((resolve) => {

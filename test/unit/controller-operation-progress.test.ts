@@ -196,7 +196,7 @@ test('checkout metadata reaches the Log before the replacement graph', async (t)
   });
 });
 
-test('worktree results are refreshed without waiting for the replacement graph', async (t) => {
+test('the requested worktree list is refreshed without waiting for the replacement graph', async (t) => {
   const f = fixture();
   const refreshed = deferred<typeof history>();
   const refreshing = deferred<void>();
@@ -210,6 +210,7 @@ test('worktree results are refreshed without waiting for the replacement graph',
   };
 
   await f.controller.selectRepository('one');
+  await f.controller.handle(f.request({ kind: 'worktrees' }));
   const before = f.sent.length;
   const pending = f.controller.handle(
     f.request({ kind: 'action', action: { kind: 'fetch-all' } }),

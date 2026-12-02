@@ -83,13 +83,15 @@ export async function runPanelAction(
       throw new Error(
         'The history changed before the commit message could be saved. Select the commit again.',
       );
-    const ownsWrite = await beginWrite();
+    let ownsWrite = await beginWrite();
     const result = await adapter.operate(
       request.repositoryId,
       operation,
       reviewed.context,
       progress.git,
     );
+
+    if (prepared && !ownsWrite() && !closed()) ownsWrite = await beginWrite();
 
     if (
       !closed() &&

@@ -91,7 +91,7 @@ export async function validateUpdateTarget(
   id: string,
   root: string,
   action: BranchUpdate,
-  checkout: UpdateCheckout,
+  checkout: UpdateCheckout | null,
   expectedTip = action.expectedSha,
   signal?: AbortSignal,
   requireClean = true,
@@ -99,12 +99,15 @@ export async function validateUpdateTarget(
   signal?.throwIfAborted();
   if (!action.refId.startsWith('refs/heads/'))
     throw new Error('Update requires a local branch.');
-  const current = await updateCheckout(cli, id);
+  if (checkout) {
+    const current = await updateCheckout(cli, id);
 
-  if (current.ref !== checkout.ref || current.sha !== checkout.sha)
-    throw new Error(
-      'The checked-out branch or HEAD changed. Refresh before updating.',
-    );
+    if (current.ref !== checkout.ref || current.sha !== checkout.sha)
+      throw new Error(
+        'The checked-out branch or HEAD changed. Refresh before updating.',
+      );
+  }
+
   const output = await cli.run(id, [
     'for-each-ref',
     '--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(symref)',
@@ -134,7 +137,7 @@ export async function validateUpdateTarget(
     await requireCleanWorkingTree(
       cli,
       id,
-      checkout.ref === action.refId
+      checkout?.ref === action.refId
         ? 'Commit or stash local changes before updating.'
         : `Commit or stash local changes before checking out "${action.refId.slice('refs/heads/'.length)}".`,
     );
@@ -190,7 +193,11 @@ export async function validateUpdateTarget(
 
   const final = await updateCheckout(cli, id);
 
-  if (final.ref !== checkout.ref || final.sha !== checkout.sha)
+  if (
+    checkout
+      ? final.ref !== checkout.ref || final.sha !== checkout.sha
+      : final.ref === action.refId
+  )
     throw new Error(
       'The checked-out branch or HEAD changed during validation.',
     );

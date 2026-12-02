@@ -55,6 +55,10 @@ function isOperationDescription(value: unknown): boolean {
   );
 }
 
+function isOperationPhase(value: unknown): boolean {
+  return value === 'waiting' || value === 'running' || value === 'refreshing';
+}
+
 function isScope(value: unknown): value is Scope {
   if (!isRecord(value)) return false;
 
@@ -362,9 +366,16 @@ const validators = {
       (body.operation.queued === undefined ||
         (Array.isArray(body.operation.queued) &&
           body.operation.queued.every(isOperationDescription))) &&
-      (body.operation.phase === 'waiting' ||
-        body.operation.phase === 'running' ||
-        body.operation.phase === 'refreshing')),
+      (body.operation.concurrent === undefined ||
+        (Array.isArray(body.operation.concurrent) &&
+          body.operation.concurrent.every(
+            (operation: unknown) =>
+              isRecord(operation) &&
+              isString(operation.requestId) &&
+              isOperationDescription(operation) &&
+              isOperationPhase(operation.phase),
+          ))) &&
+      isOperationPhase(body.operation.phase)),
   error: (body) => isString(body.message),
   references: (body) =>
     Array.isArray(body.references) &&

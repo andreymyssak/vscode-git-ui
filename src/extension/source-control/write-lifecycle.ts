@@ -2,10 +2,7 @@ import * as vscode from 'vscode';
 
 import type { SourceControlBackend } from '../git/source-control/index';
 import { showOperationError } from '../native/operation-feedback';
-import {
-  clearSourceControlBusy,
-  publishSourceControlContexts,
-} from './context';
+import { publishSourceControlContexts } from './context';
 import type { SourceControlModel } from './model';
 import type { SourceControlReadProgress } from './read-progress';
 import { errorMessage } from './state';
@@ -35,10 +32,9 @@ export async function runSourceControlWrite({
   publish(this: void): void;
   refresh(this: void): Promise<void>;
 }): Promise<void> {
-  if (model.busy) return;
-  model.busy = true;
-  reads.cancel();
-  model.activity = { repositoryId: id, title };
+  if (model.isWriting(id)) return;
+  model.writeActivities.set(id, { repositoryId: id, title });
+  reads.cancel(id);
   beforeWrite();
   model.error = null;
   publish();
@@ -57,11 +53,11 @@ export async function runSourceControlWrite({
     );
   } finally {
     // Native menus must be enabled before the webview exposes editable rows.
-    await clearSourceControlBusy();
-    model.busy = false;
-    model.activity = null;
-    if (!closed() && runtime) {
-      const current = reads.start(id);
+    model.writeActivities.delete(id);
+    const current = !closed() && runtime ? reads.start(id) : null;
+
+    await publishSourceControlContexts(model);
+    if (runtime && current?.() && !closed()) {
       const backend = runtime;
 
       void (async () => {
@@ -76,7 +72,7 @@ export async function runSourceControlWrite({
       })().catch((error: unknown) => {
         if (closed() || !current()) return;
         model.error = errorMessage(error);
-        reads.finish();
+        reads.finish(id);
         publish();
         void showOperationError(model.error, true);
       });

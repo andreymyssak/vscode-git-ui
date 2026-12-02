@@ -487,7 +487,7 @@ export class PanelController {
         case 'worktrees':
           if (body.retry) this.notifications.retry('worktrees');
 
-          return await this.worktreeQuery.load(request.requestId);
+          return await this.worktreeQuery.request(request.requestId);
 
         case 'open-worktree':
           await openSelectedWorktree(
@@ -600,6 +600,7 @@ export class PanelController {
       description: describeLogAction(action),
       key: JSON.stringify(action),
       independent: prepared !== undefined,
+      concurrent: prepared !== undefined,
       work: async (progress) => {
         if (
           this.closed ||
@@ -626,7 +627,11 @@ export class PanelController {
             progress,
             options: this.options,
             closed: () => this.closed,
-            refresh: () => this.refresh(),
+            refresh: () =>
+              this.refresh(
+                action.kind === 'create-worktree' ||
+                  action.kind === 'delete-worktrees',
+              ),
             beginWrite: () => this.writes.begin(request.repositoryId),
             send: (body, requestId) => this.send(body, requestId),
           },
@@ -679,7 +684,7 @@ export class PanelController {
     }
   }
 
-  async refresh(): Promise<void> {
+  async refresh(refreshWorktrees = false): Promise<void> {
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
@@ -716,7 +721,7 @@ export class PanelController {
       await waitForQuery(
         Promise.all([
           this.reload(desired, anchor, 'refresh'),
-          this.worktreeQuery.load(),
+          this.worktreeQuery.refresh(refreshWorktrees),
         ]),
         signal,
       );

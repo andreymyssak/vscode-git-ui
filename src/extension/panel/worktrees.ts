@@ -17,10 +17,25 @@ interface WorktreePublication {
 export class PanelWorktrees {
   private revision = 0;
   private read = new AbortController();
+  private requestedRepository = '';
 
   constructor(private readonly publication: WorktreePublication) {}
 
-  load(requestId = 'host'): Promise<void> {
+  request(requestId: string): Promise<void> {
+    this.requestedRepository = this.publication.session.repositoryId;
+
+    return this.load(requestId);
+  }
+
+  async refresh(force: boolean): Promise<void> {
+    if (
+      force ||
+      this.requestedRepository === this.publication.session.repositoryId
+    )
+      await this.load('host');
+  }
+
+  private load(requestId: string): Promise<void> {
     this.read.abort();
     this.read = new AbortController();
 

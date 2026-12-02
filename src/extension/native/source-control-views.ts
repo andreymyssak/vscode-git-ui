@@ -19,6 +19,7 @@ import {
 import { parseSourceControlRequest } from '../../shared/source-control-protocol';
 import { isRecord } from '../../shared/validation';
 import { attachFileIcons } from '../panel/file-icon-host';
+import { workingResourceSelection } from '../source-control/resource-path';
 import { SourceControlService } from '../source-control/service';
 import { showOperationError } from './operation-feedback';
 
@@ -77,6 +78,7 @@ export class SourceControlViews
   implements vscode.WebviewViewProvider, vscode.Disposable
 {
   private readonly service: SourceControlService;
+  private resourceSelection = 0;
   private readonly subscriptions: vscode.Disposable[] = [];
   private viewSubscriptions: vscode.Disposable[] = [];
   private view: vscode.WebviewView | null = null;
@@ -302,10 +304,7 @@ export class SourceControlViews
   }
 
   private async showChanges(args: unknown[]): Promise<void> {
-    if (this.service.model.busy) return;
-    await vscode.commands.executeCommand(`${CHANGES_VIEW_ID}.focus`);
-    await this.service.refresh();
-    if (this.service.model.busy) return;
+    const request = ++this.resourceSelection;
     const uris: vscode.Uri[] = [];
     const collect = (value: unknown): void => {
       if (Array.isArray(value)) {
@@ -320,38 +319,44 @@ export class SourceControlViews
     };
 
     for (const arg of args) collect(arg);
-    const selected = new Set(uris.map((uri) => uri.toString()));
-    let firstRepositoryId: string | null = null;
+    await vscode.commands.executeCommand(`${CHANGES_VIEW_ID}.focus`);
+    const { model } = this.service;
 
-    for (const repo of this.service.model.repositories.values()) {
-      if (repo.changes.kind !== 'ready') continue;
-      const paths = repo.changes.items
-        .filter((file) =>
-          selected.has(
-            vscode.Uri.joinPath(
-              vscode.Uri.parse(repo.info.rootUri),
-              ...file.path.split('/'),
-            ).toString(),
-          ),
-        )
-        .map((file) => file.path);
+    if (!model.repositories.size) await this.service.refresh();
+    const repositoryId = model.repositoryId;
+    const tab = model.tab;
+    const current = () =>
+      request === this.resourceSelection &&
+      repositoryId === model.repositoryId &&
+      tab === model.tab;
+    const selected = await workingResourceSelection({
+      model,
+      resources: uris,
+      read: (id) =>
+        model.isWriting(id)
+          ? Promise.resolve()
+          : this.service.refresh(id, ['changes']),
+    });
+    let firstAvailable: string | undefined;
 
-      if (paths.length) {
-        firstRepositoryId ??= repo.info.id;
-        await this.service.handle({
-          kind: 'check',
-          repositoryId: repo.info.id,
-          paths,
-          checked: true,
-        });
-      }
+    for (const { repository, paths } of selected) {
+      if (!current()) return;
+      const { id } = repository.info;
+
+      if (model.isWriting(id)) continue;
+      firstAvailable ??= id;
+      await this.service.handle({
+        kind: 'check',
+        repositoryId: id,
+        paths,
+        checked: true,
+      });
     }
 
-    if (firstRepositoryId)
-      await this.service.handle({
-        kind: 'repository',
-        repositoryId: firstRepositoryId,
-      });
+    if (!current()) return;
+    const id = firstAvailable ?? selected[0]?.repository.info.id;
+
+    if (id) await this.service.handle({ kind: 'repository', repositoryId: id });
     await this.service.handle({ kind: 'tab', tab: 'commit' });
   }
 }

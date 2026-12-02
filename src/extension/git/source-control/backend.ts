@@ -88,7 +88,9 @@ export async function createSourceControlBackend(signal?: AbortSignal) {
         signal,
       ),
     workingChanges: (id: string, signal?: AbortSignal) =>
-      readWorkingChanges(repositories.lease(id).cli.readOnly(signal), id),
+      readWorkingChanges(repositories.lease(id).cli.readOnly(signal), id, {
+        captureHead: true,
+      }),
     operation(id: string, signal?: AbortSignal) {
       const lease = repositories.lease(id);
 

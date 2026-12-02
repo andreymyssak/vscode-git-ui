@@ -8,7 +8,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { assert, expect, onTestFinished, test } from 'vitest';
+import { assert, expect, onTestFinished, test, vi } from 'vitest';
 
 import {
   captureSelection,
@@ -17,6 +17,48 @@ import {
 } from '../../src/extension/git/source-control/selected-changes';
 import { readWorkingChanges } from '../../src/extension/git/source-control/working-changes';
 import { createSquashFixture } from '../fixtures/squash-repository';
+
+test('checked stashing reuses captured status and the verified semantic index', async (t) => {
+  const f = await createSquashFixture();
+
+  t.onTestFinished(() => f.dispose());
+  await writeFile(join(f.root, 'sample.txt'), 'selected staged\n');
+  await f.runGit(['add', 'sample.txt']);
+  await writeFile(join(f.root, 'sample.txt'), 'selected working\n');
+  const files = await readWorkingChanges(f.cli, 'fixture');
+  const textReads = vi.spyOn(f.cli, 'run');
+  const byteReads = vi.spyOn(f.cli, 'runBytes');
+  const snapshot = await captureSelection(f.cli, 'fixture', files);
+
+  expect(
+    textReads.mock.calls.filter(([, args]) => args[0] === 'status'),
+  ).toHaveLength(1);
+  expect(
+    textReads.mock.calls.filter(([, args]) => args.includes('--show-toplevel')),
+  ).toHaveLength(1);
+  textReads.mockClear();
+  byteReads.mockClear();
+
+  const { sha } = await stashSelected(f.cli, 'fixture', snapshot, 'Saved');
+
+  expect(
+    textReads.mock.calls.filter(
+      ([, args]) => args[0] === 'ls-files' && args.includes('--stage'),
+    ),
+  ).toHaveLength(0);
+  expect(
+    byteReads.mock.calls.filter(
+      ([, args]) => args[0] === 'ls-files' && args.includes('--stage'),
+    ),
+  ).toHaveLength(4);
+  expect(await f.runGit(['show', `${sha}^2:sample.txt`])).toBe(
+    'selected staged\n',
+  );
+  expect(await f.runGit(['show', `${sha}:sample.txt`])).toBe(
+    'selected working\n',
+  );
+  expect(await f.runGit(['status', '--porcelain'])).toBe('');
+});
 
 test.skipIf(process.platform === 'win32').each(['commit', 'stash'] as const)(
   '%s treats colons and literal backslashes as POSIX filename characters',

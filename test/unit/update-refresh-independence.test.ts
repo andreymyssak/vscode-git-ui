@@ -58,13 +58,15 @@ for (const slowRead of ['history', 'worktrees'] as const)
     };
 
     await f.controller.selectRepository('one');
-    if (slowRead === 'worktrees')
+    if (slowRead === 'worktrees') {
+      await f.controller.handle(f.request({ kind: 'worktrees' }));
       f.adapter.worktrees = async () => {
         readStarted.resolve();
         await gate.promise;
 
         return [];
       };
+    }
 
     const pending = [f.controller.handle(f.request(update('first')))];
 
@@ -168,6 +170,7 @@ test('a superseded Worktrees read cannot keep automatic history refresh paused',
   };
 
   await f.controller.selectRepository('one');
+  await f.controller.handle(f.request({ kind: 'worktrees' }));
   f.adapter.worktrees = async () => {
     if (++worktrees === 1) {
       readStarted.resolve();
@@ -204,6 +207,7 @@ test('a newer Worktrees request releases the obsolete automatic read before the 
   let reads = 0;
 
   await f.controller.selectRepository('one');
+  await f.controller.handle(f.request({ kind: 'worktrees' }));
   f.adapter.worktrees = async () => {
     if (++reads === 1) {
       readStarted.resolve();

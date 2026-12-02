@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { SourceControlRequest } from '../../shared/source-control';
-import { saveSelectedDocuments } from '../changes/prompts';
+import { saveSelectedDocuments, sourceControlInput } from '../changes/prompts';
 import type { SourceControlBackend } from '../git/source-control/index';
 import type { SourceControlModel } from './model';
 import { requireLiveRepository, requireSaved } from './writes';
@@ -26,7 +26,7 @@ export function savedWriteDescription(request: SavedRequest): string {
 }
 
 export async function writeSaved(options: {
-  runtime: SourceControlBackend;
+  runtime: Pick<SourceControlBackend, 'root' | 'prepareStash' | 'stashFiles'>;
   model: SourceControlModel;
   request: SavedRequest;
 }): Promise<void> {
@@ -38,18 +38,24 @@ export async function writeSaved(options: {
   const prepared = runtime.prepareStash({ id, sha });
   const keys = 'files' in request ? request.files : null;
   const files =
-    keys === null
-      ? await runtime.stashFiles(id, stash)
-      : model.stashFiles(id, sha, keys);
+    keys !== null
+      ? model.stashFiles(id, sha, keys)
+      : request.kind === 'restore-stash'
+        ? await runtime.stashFiles(id, stash)
+        : [];
   const root = runtime.root(id);
   let name: string | null = null;
 
   if (request.kind === 'rename-stash') {
-    const answer = await vscode.window.showInputBox({
-      title: 'Rename Stash',
-      prompt: 'Stash name',
-      value: stash.message,
-      ignoreFocusOut: true,
+    const answer = await sourceControlInput(async () => {
+      if (requireLiveRepository(runtime, model, id) !== repo) return;
+
+      return vscode.window.showInputBox({
+        title: 'Rename Stash',
+        prompt: 'Stash name',
+        value: stash.message,
+        ignoreFocusOut: true,
+      });
     });
 
     if (answer === undefined) return;

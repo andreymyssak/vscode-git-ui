@@ -3,10 +3,7 @@ import type { RefreshTargets } from './refresh-targets';
 
 /** Only the affected repository's file and conflict reads own Changes activity. */
 export class SourceControlReadProgress {
-  private pending: {
-    activity: { repositoryId: string; title: string };
-    remaining: Set<string>;
-  } | null = null;
+  private readonly pending = new Map<string, Set<string>>();
 
   constructor(
     private readonly model: SourceControlModel,
@@ -14,47 +11,57 @@ export class SourceControlReadProgress {
   ) {}
 
   start(repositoryId: string) {
-    const activity = { repositoryId, title: 'Refreshing changes…' };
+    const remaining = new Set(['changes', 'operation']);
 
-    this.pending = { activity, remaining: new Set(['changes', 'operation']) };
-    this.model.activity = activity;
+    this.pending.set(repositoryId, remaining);
+    this.model.readActivities.set(repositoryId, {
+      repositoryId,
+      title: 'Refreshing changes…',
+    });
 
-    return () => this.pending?.activity === activity;
+    return () => this.pending.get(repositoryId) === remaining;
   }
 
-  cancel(): void {
-    this.pending = null;
+  cancel(repositoryId: string): boolean {
+    this.model.readActivities.delete(repositoryId);
+
+    return this.pending.delete(repositoryId);
   }
 
-  begin(targets?: RefreshTargets): void {
-    if (!this.pending) return;
-    const sections = targets?.get(this.pending.activity.repositoryId);
+  begin(targets: RefreshTargets): void {
+    for (const [repositoryId, sections] of targets) {
+      const pending = this.pending.get(repositoryId);
 
-    if (targets && !sections) return;
-    for (const section of sections ?? ['changes', 'operation'])
-      if (section === 'changes' || section === 'operation')
-        this.pending.remaining.add(section);
+      if (!pending) continue;
+      for (const section of sections)
+        if (section === 'changes' || section === 'operation')
+          pending.add(section);
+    }
   }
 
   settled(repositoryId: string, source: string): void {
-    const pending = this.pending;
+    const pending = this.pending.get(repositoryId);
 
-    if (pending?.activity.repositoryId !== repositoryId) return;
-    pending.remaining.delete(source);
-    if (!pending.remaining.size) this.finish();
+    if (!pending) return;
+    pending.delete(source);
+    if (!pending.size) this.finish(repositoryId);
   }
 
   retain(ids: ReadonlySet<string>): void {
-    if (this.pending && !ids.has(this.pending.activity.repositoryId))
-      this.finish();
+    for (const id of this.pending.keys()) if (!ids.has(id)) this.finish(id);
   }
 
-  finish(): void {
-    if (this.pending && this.model.activity === this.pending.activity) {
-      this.model.activity = null;
-      this.publish();
+  finish(repositoryId?: string): void {
+    if (repositoryId !== undefined) {
+      if (this.cancel(repositoryId)) this.publish();
+
+      return;
     }
 
-    this.pending = null;
+    const hadPending = this.pending.size > 0;
+
+    this.pending.clear();
+    this.model.readActivities.clear();
+    if (hadPending) this.publish();
   }
 }

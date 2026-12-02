@@ -3,7 +3,7 @@ import type {
   Reference,
   ResolveResult,
 } from '../../shared/model';
-import type { GitApiAccess, GitCommit } from './api';
+import type { GitApiAccess, GitCommit, GitRef } from './api';
 import { readBranchTracking } from './branch-tracking';
 import type { GitCli } from './cli';
 import { actualParents } from './parents';
@@ -25,6 +25,63 @@ export async function commitRecord(
   };
 }
 
+function referenceRecord(ref: GitRef): Reference | null {
+  if (!ref.name || !ref.commit) return null;
+  const kind = ref.type === 0 ? 'local' : ref.type === 1 ? 'remote' : 'tag';
+  const group =
+    kind === 'local' ? 'heads' : kind === 'remote' ? 'remotes' : 'tags';
+
+  return {
+    id: `refs/${group}/${ref.name}`,
+    name: ref.name,
+    kind,
+    sha: ref.commit,
+    remote: ref.remote ?? null,
+  };
+}
+
+export async function readReference(
+  access: GitApiAccess,
+  id: string,
+  refId: string,
+): Promise<Reference | undefined> {
+  const refs = await access.repository(id).getRefs({ pattern: refId });
+
+  return (
+    refs.map(referenceRecord).find((ref) => ref?.id === refId) ?? undefined
+  );
+}
+
+/** Read the tips and full upstream names of local branches in a single Git query. */
+export async function readTrackingBranches(
+  cli: Pick<GitCli, 'run'>,
+  id: string,
+  upstream: string,
+): Promise<Reference[]> {
+  const output = await cli.run(id, [
+    'for-each-ref',
+    '--format=%(refname)%00%(objectname)%00%(upstream)',
+    'refs/heads',
+  ]);
+
+  return output.split(/\r?\n/).flatMap((line): Reference[] => {
+    const [ref, sha, tracking] = line.split('\0');
+
+    if (!ref?.startsWith('refs/heads/') || !sha || tracking !== upstream)
+      return [];
+
+    return [
+      {
+        id: ref,
+        name: ref.slice('refs/heads/'.length),
+        kind: 'local',
+        sha,
+        remote: null,
+      },
+    ];
+  });
+}
+
 export async function readReferences(
   access: GitApiAccess,
   id: string,
@@ -39,25 +96,14 @@ export async function readReferences(
         { sha: string; tracking: NonNullable<Reference['tracking']> }
       >();
 
-  return refs.flatMap((ref) => {
-    if (!ref.name || !ref.commit) return [];
-    const kind = ref.type === 0 ? 'local' : ref.type === 1 ? 'remote' : 'tag';
-    const name = ref.name;
-    const group =
-      kind === 'local' ? 'heads' : kind === 'remote' ? 'remotes' : 'tags';
+  return refs.flatMap((gitRef) => {
+    const ref = referenceRecord(gitRef);
+
+    if (!ref) return [];
+    const tracked = ref.kind === 'local' ? tracking.get(ref.id) : undefined;
 
     return [
-      {
-        id: `refs/${group}/${name}`,
-        name,
-        kind,
-        sha: ref.commit,
-        remote: ref.remote ?? null,
-        ...(kind === 'local' &&
-        tracking.get(`refs/heads/${name}`)?.sha === ref.commit
-          ? { tracking: tracking.get(`refs/heads/${name}`)!.tracking }
-          : {}),
-      },
+      tracked?.sha === ref.sha ? { ...ref, tracking: tracked.tracking } : ref,
     ];
   });
 }

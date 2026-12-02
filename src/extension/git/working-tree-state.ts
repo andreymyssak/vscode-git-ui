@@ -1,4 +1,5 @@
 import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { hasErrorCode } from '../../shared/validation';
 import type { GitCli } from './cli';
@@ -31,6 +32,16 @@ export async function requireNoGitOperation(
   id: string,
   verb: string,
 ): Promise<void> {
+  // The operation markers live beside HEAD in the selected worktree's Git directory.
+  const directory = (
+    await cli.run(id, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      '.',
+    ])
+  ).replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
+
   for (const [state, operation] of [
     ['MERGE_HEAD', 'merge'],
     ['CHERRY_PICK_HEAD', 'cherry-pick'],
@@ -39,18 +50,9 @@ export async function requireNoGitOperation(
     ['rebase-merge', 'rebase'],
     ['rebase-apply', 'rebase'],
     ['sequencer', 'sequence'],
-  ]) {
-    const path = (
-      await cli.run(id, [
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-path',
-        state!,
-      ])
-    ).replace(/\r?\n$/, '');
-
+  ] as const) {
     try {
-      await lstat(path);
+      await lstat(join(directory, state));
     } catch (error) {
       if (hasErrorCode(error, 'ENOENT')) continue;
       throw error;

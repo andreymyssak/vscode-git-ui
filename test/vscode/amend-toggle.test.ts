@@ -149,7 +149,10 @@ describe('Amend mode', () => {
         assert.equal(model.requireRepository(id).commitMode.kind, 'new');
         const writing = toggleAmend({ runtime, model, id, enabled: true });
 
-        model.busy = true;
+        model.writeActivities.set(id, {
+          repositoryId: id,
+          title: 'Committing',
+        });
         await writing;
         assert.equal(model.requireRepository(id).commitMode.kind, 'new');
         assert.equal(model.draft(id), 'Newer edited draft');

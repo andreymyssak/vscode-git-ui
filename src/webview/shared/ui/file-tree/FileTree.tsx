@@ -353,7 +353,7 @@ export function FileTree<T>(props: Props<T>) {
     const activate = (preview: boolean) => {
       if (root && props.selection) check();
       else if (node.kind === 'folder') toggle(node.path);
-      else if (!disabled) props.onOpen(node.file, preview);
+      else props.onOpen(node.file, preview);
     };
 
     const row = (
@@ -483,7 +483,7 @@ export function FileTree<T>(props: Props<T>) {
             ? ('mixed' as const)
             : checked
           : undefined,
-      'aria-disabled': props.selection ? disabled : undefined,
+      'aria-disabled': root && props.selection && disabled ? true : undefined,
       'data-file': node.kind === 'file' ? props.fileKey(node.file) : undefined,
       'data-tree-path': node.path,
       'data-folder': node.kind === 'folder' ? node.name : undefined,
