@@ -1,6 +1,61 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { a, b, fixture } from '../fixtures/controller';
+import { deferred } from '../fixtures/deferred';
+
+test('an accepted preview opens its immutable comparison across a repository event refresh', async (t) => {
+  const started = deferred<void>();
+  const resume = deferred<void>();
+  const opened: string[] = [];
+  const { controller, adapter, request, sent, fireHistoryEvent } = fixture(
+    true,
+    true,
+    {
+      openChange: async (_id, handle, _preview, current) => {
+        started.resolve();
+        await resume.promise;
+        if (current()) opened.push(handle.file.id);
+      },
+    },
+  );
+  let reads = 0;
+
+  adapter.changes = async () => [
+    {
+      id: `file-${++reads}`,
+      status: 'modified',
+      oldPath: 'selected.txt',
+      newPath: 'selected.txt',
+    },
+  ];
+  await controller.selectRepository('one');
+  await controller.handle(request({ kind: 'select-commit', sha: a }));
+  const opening = controller.handle(
+    request({ kind: 'open-file', fileId: 'file-1', preview: true }),
+  );
+
+  t.onTestFinished(async () => {
+    resume.resolve();
+    await opening;
+    controller.dispose();
+  });
+  await started.promise;
+  fireHistoryEvent();
+  await vi.waitFor(() =>
+    expect(sent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          generation: 2,
+          body: { kind: 'history-settled' },
+        }),
+      ]),
+    ),
+  );
+  expect(reads).toBe(2);
+  resume.resolve();
+  await opening;
+  expect(opened).toEqual(['file-1']);
+});
 
 for (const replacement of [
   'file',

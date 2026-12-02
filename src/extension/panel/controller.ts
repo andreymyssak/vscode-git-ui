@@ -146,7 +146,8 @@ export class PanelController {
               id,
               handle,
               preview,
-              () => options.trusted() && current(),
+              () =>
+                !this.closed && this.visible && options.trusted() && current(),
             ),
         })
       : null;
@@ -300,8 +301,10 @@ export class PanelController {
           'select-commits',
           'open-file',
         ].includes(kind))
-    )
+    ) {
       this.commitNavigation?.cancel();
+      this.details?.cancelOpen();
+    }
 
     try {
       const body = request.body;
@@ -483,6 +486,7 @@ export class PanelController {
           break;
 
         case 'action':
+          this.details!.cancelOpen();
           await this.action(body.action, request);
           break;
         case 'worktrees':
@@ -523,6 +527,7 @@ export class PanelController {
     if (cancelNavigation) this.commitNavigation?.cancel();
     if (!current() || !(await this.setup()) || !current()) return;
     this.repository(id);
+    this.details?.cancelOpen();
     this.repositoryEpoch++;
     this.refreshRestore = null;
     if (this.session.repositoryId)
@@ -581,6 +586,7 @@ export class PanelController {
 
   async revealCommit(target: CommitJump, current = () => true): Promise<void> {
     if (!this.commitNavigation) throw unavailableNavigation();
+    if (current()) this.details?.cancelOpen();
     await this.commitNavigation.revealCommit(target, current);
   }
 
@@ -670,7 +676,11 @@ export class PanelController {
   async setVisible(visible: boolean): Promise<void> {
     this.visible = visible;
     if (this.closed) return;
-    if (!visible) this.commitNavigation?.cancel();
+    if (!visible) {
+      this.commitNavigation?.cancel();
+      this.details?.cancelOpen();
+    }
+
     if (!visible && this.refreshTimer) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;

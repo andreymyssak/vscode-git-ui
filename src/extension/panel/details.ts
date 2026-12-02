@@ -82,6 +82,10 @@ export class PanelDetails {
     await this.files(sha, parentSha, this.session.detailEpoch, requestId);
   }
 
+  cancelOpen(): void {
+    this.activation++;
+  }
+
   async open(fileId: string, preview: boolean): Promise<void> {
     const handle = this.session.files.get(fileId);
 
@@ -89,8 +93,6 @@ export class PanelDetails {
       throw new Error('Select a file from the current commit.');
     const activation = ++this.activation;
     const id = this.session.repositoryId;
-    const generation = this.session.generation;
-    const epoch = this.session.detailEpoch;
 
     this.session.selection = {
       sha: handle.sha,
@@ -101,11 +103,8 @@ export class PanelDetails {
       id,
       handle,
       preview,
-      () =>
-        activation === this.activation &&
-        this.session.current(id, generation) &&
-        this.session.detailEpoch === epoch &&
-        this.session.files.get(fileId) === handle,
+      // A history refresh can replace the handle. The captured commit diff is immutable.
+      () => activation === this.activation && this.session.repositoryId === id,
     );
   }
 
