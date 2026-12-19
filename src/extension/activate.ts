@@ -7,6 +7,7 @@ import {
   SNAPSHOT_DOCUMENT_SCHEME,
 } from '../shared/extension-identity';
 import { installDiagnostics } from './diagnostics';
+import { getGitApi } from './git/api';
 import { registerBlame } from './native/blame-commands';
 import { EmptyDocumentProvider } from './native/empty-document';
 import { SnapshotDocumentProvider } from './native/snapshot-document';
@@ -119,4 +120,26 @@ export function activate(context: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
     }),
   );
+
+  void showInitialLog(context.workspaceState).catch(() => {
+    // Leave setup and Git errors to the view when the user opens it.
+  });
+}
+
+export async function showInitialLog(state: vscode.Memento): Promise<void> {
+  const key = 'logOpened';
+
+  if (
+    !vscode.workspace.isTrusted ||
+    !vscode.workspace.workspaceFolders?.length ||
+    state.get(key)
+  )
+    return;
+  const { api } = await getGitApi();
+
+  if (!api.repositories.length) return;
+  await vscode.commands.executeCommand(`${LOG_VIEW_ID}.focus`, {
+    preserveFocus: true,
+  });
+  await state.update(key, true);
 }

@@ -5,6 +5,7 @@
       "name": "Git UI",
       "type": "extensionHost",
       "request": "launch",
+      "internalConsoleOptions": "neverOpen",
       "runtimeExecutable": "${execPath}",
       "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
       "outFiles": ["${workspaceFolder}/dist/**/*.cjs"],

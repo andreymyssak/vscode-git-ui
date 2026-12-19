@@ -159,6 +159,7 @@
     "vscode.git"
   ],
   "activationEvents": [
+    "workspaceContains:.git",
     "onView:gitUI.log",
     "onView:gitUI.changes"
   ],

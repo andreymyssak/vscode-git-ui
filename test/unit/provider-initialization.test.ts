@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as vscode from 'vscode';
 
+import { showInitialLog } from '../../src/extension/activate';
 import type { GitApiInitialization } from '../../src/extension/git/api-initialization';
 import { GitViewProvider } from '../../src/extension/panel/provider';
 
@@ -12,6 +13,8 @@ const host = vi.hoisted(() => {
   };
 
   const errors: string[] = [];
+  const repositories: { rootUri: vscode.Uri }[] = [];
+  const executeCommand = vi.fn(async () => {});
   const listeners = new Set<(state: GitApiInitialization['state']) => void>();
   const configuration = new Set<(event: Configuration) => void>();
   let state: GitApiInitialization['state'] = 'uninitialized';
@@ -21,7 +24,7 @@ const host = vi.hoisted(() => {
     get state() {
       return state;
     },
-    repositories: [],
+    repositories,
     git: { path: 'git' },
     onDidChangeState(listener: (state: GitApiInitialization['state']) => void) {
       listeners.add(listener);
@@ -38,6 +41,7 @@ const host = vi.hoisted(() => {
 
   return {
     api,
+    executeCommand,
     errors,
     listeners,
     configuration,
@@ -67,6 +71,8 @@ const host = vi.hoisted(() => {
       activation = Promise.resolve();
       activationCount = 0;
       errors.length = 0;
+      repositories.length = 0;
+      executeCommand.mockClear();
       listeners.clear();
       configuration.clear();
     },
@@ -92,6 +98,7 @@ vi.mock('vscode', async () => {
     },
     workspace: {
       isTrusted: true,
+      workspaceFolders: [{ uri: uri(process.cwd()) }],
       getConfiguration: () => ({
         get: (_key: string, fallback: unknown) => fallback,
       }),
@@ -122,7 +129,7 @@ vi.mock('vscode', async () => {
         exports: { enabled: true, getAPI: () => host.api },
       }),
     },
-    commands: { executeCommand: async () => {} },
+    commands: { executeCommand: host.executeCommand },
   };
 });
 
@@ -223,4 +230,36 @@ test('closing during native extension activation prevents a later discovery subs
   expect(host.listeners.size).toBe(0);
   expect(host.errors).toEqual([]);
   expect(f.delivered).toEqual([]);
+});
+
+test('first launch waits for Git discovery and leaves later panel choices alone', async () => {
+  host.reset();
+  const state: vscode.Memento = {
+    get: vi.fn(),
+    keys: () => [],
+    update: vi.fn(),
+  };
+  const initial = showInitialLog(state);
+
+  await vi.waitFor(() => expect(host.listeners.size).toBe(1));
+  expect(host.executeCommand).not.toHaveBeenCalled();
+  host.api.repositories.push({ rootUri: vscode.Uri.file(process.cwd()) });
+  host.initialize();
+  await initial;
+  expect(host.executeCommand).toHaveBeenCalledWith('gitUI.log.focus', {
+    preserveFocus: true,
+  });
+  expect(state.update).toHaveBeenCalledWith('logOpened', true);
+  await showInitialLog({ ...state, get: vi.fn().mockReturnValue(true) });
+  expect(host.executeCommand).toHaveBeenCalledTimes(1);
+});
+
+test('a workspace without a repository keeps its panel and remains eligible for first launch', async () => {
+  host.reset();
+  host.initialize();
+  const update = vi.fn();
+
+  await showInitialLog({ get: vi.fn(), keys: () => [], update });
+  expect(host.executeCommand).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
 });
