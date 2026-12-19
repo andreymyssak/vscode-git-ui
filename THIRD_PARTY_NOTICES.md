@@ -6,7 +6,7 @@ Git UI's original code is covered by [LICENSE.txt](LICENSE.txt). Copied code, bu
 
 The build copies complete dependency license texts and copyright notices into `dist/UI_LICENSES.txt`, which is included in the VSIX. Versions and integrity hashes are recorded in `package-lock.json`.
 
-- MIT: React, React DOM, scheduler, the React compiler runtime, TanStack Virtual, Floating UI, tabbable, clsx, Zustand, VSCode Elements, jsonc-parser, and picomatch.
+- MIT: React, React DOM, scheduler, the React compiler runtime, TanStack Virtual, Floating UI, tabbable, clsx, Zustand, VSCode Elements, jsonc-parser, picomatch, and Zod Mini.
 - BSD-3-Clause: Lit, Lit Element, Lit HTML, Lit Reactive Element, and Lit Context.
 
 VSCode Elements is a community project. File theme icons and fonts are supplied by the installed VS Code theme extension.

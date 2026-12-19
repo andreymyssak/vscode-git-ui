@@ -92,55 +92,56 @@
   },
   "dependencies": {
     "@floating-ui/react": "0.27.20",
-    "@tanstack/react-virtual": "3.14.13",
+    "@tanstack/react-virtual": "3.15.3",
     "@vscode-elements/elements": "2.5.1",
     "@vscode/codicons": "0.0.45",
     "clsx": "2.1.1",
     "jsonc-parser": "3.3.1",
     "picomatch": "4.0.7",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "zustand": "5.0.15"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7",
+    "zustand": "5.1.0"
   },
   "devDependencies": {
-    "@babel/core": "8.0.6",
+    "@babel/core": "8.1.8",
     "@eslint/js": "10.0.1",
-    "@feature-sliced/steiger-plugin": "0.8.0",
-    "@playwright/test": "1.63.0",
+    "@feature-sliced/steiger-plugin": "0.8.2",
+    "@playwright/test": "1.66.0",
     "@release-it/conventional-changelog": "12.0.2",
-    "@rolldown/plugin-babel": "0.2.4",
-    "@stylistic/eslint-plugin": "5.10.0",
+    "@rolldown/plugin-babel": "0.3.2",
+    "@stylistic/eslint-plugin": "6.1.0",
     "@testing-library/dom": "10.4.2",
-    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.7",
+    "@testing-library/user-event": "14.6.15",
     "@types/mocha": "10.0.10",
-    "@types/node": "22.20.5",
+    "@types/node": "22.20.8",
     "@types/picomatch": "4.0.3",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/vscode": "1.110.0",
     "@types/yauzl": "3.4.0",
-    "@vitejs/plugin-react": "6.1.2",
-    "@vscode/test-cli": "0.0.15",
-    "@vscode/test-electron": "3.1.0",
-    "@vscode/vsce": "4.0.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vscode/test-cli": "0.0.16",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
     "babel-plugin-react-compiler": "1.0.0",
-    "dependency-cruiser": "18.5.0",
+    "dependency-cruiser": "18.9.1",
     "esbuild": "0.28.2",
-    "eslint": "10.12.0",
-    "eslint-config-prettier": "10.1.8",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-simple-import-sort": "14.0.0",
-    "globals": "17.13.0",
-    "jsdom": "30.1.2",
-    "prettier": "3.9.9",
-    "release-it": "21.1.0",
-    "steiger": "0.7.0",
+    "globals": "17.15.0",
+    "jsdom": "31.3.0",
+    "prettier": "3.10.3",
+    "release-it": "21.3.0",
+    "steiger": "0.10.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.0",
-    "vite": "8.3.2",
-    "vitest": "5.0.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
     "yauzl": "3.4.0"
   },
   "allowScripts": {
@@ -1246,15 +1247,16 @@
     ]
   },
   "overrides": {
+    "@feature-sliced/steiger-plugin": {
+      "tsconfck": {
+        "typescript": "$typescript"
+      }
+    },
     "release-it": {
-      "undici": "7.29.1",
-      "basic-ftp": "6.2.1"
+      "undici": "7.30.5"
     },
-    "eslint-plugin-react-hooks": {
-      "zod-validation-error": "4.0.2"
-    },
-    "diff": "8.0.4",
-    "serialize-javascript": "7.1.2"
+    "glob@13": "14.0.9",
+    "minimatch@10": "11.0.13"
   },
   "capabilities": {
     "untrustedWorkspaces": {

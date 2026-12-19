@@ -22,7 +22,8 @@ const production = [
 test('package verification rejects a host framework, development React or test tooling', async () => {
   verifier.verifyBuildInputs(
     inputs('src/extension/activate.ts'),
-    sources(...production),
+    sources(...production.slice(0, 2)),
+    sources(...production.slice(2)),
   );
   expect(() =>
     verifier.verifyBuildInputs(inputs(production[0]!), sources(...production)),
@@ -36,7 +37,8 @@ test('package verification rejects a host framework, development React or test t
   expect(() =>
     verifier.verifyBuildInputs(
       inputs(),
-      sources(...production, 'node_modules/vite/dist/client/client.mjs'),
+      sources(...production),
+      sources('node_modules/vite/dist/client/client.mjs'),
     ),
   ).toThrow(/tooling/i);
   expect(() =>
@@ -112,6 +114,7 @@ test('package verification requires the bundled UI libraries complete license te
     'clsx/license',
     'jsonc-parser/LICENSE.md',
     'picomatch/LICENSE',
+    'zod/LICENSE',
   ];
   const sections = await Promise.all(
     paths.map(

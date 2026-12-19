@@ -22,6 +22,8 @@ const allowed = new Set([
   'extension/dist/extension.cjs',
   'extension/dist/squash-helper.cjs',
   'extension/dist/webview.js',
+  'extension/dist/mount.js',
+  'extension/dist/source-control.js',
   'extension/dist/webview.css',
   'extension/dist/codicon.ttf',
   'extension/dist/UI_LICENSES.txt',
@@ -237,9 +239,9 @@ export function verifySquashHelperInputs(value: unknown): void {
   }
 }
 
-export function verifyBuildInputs(host: unknown, webview: unknown): void {
+export function verifyBuildInputs(host: unknown, ...webviews: unknown[]): void {
   const hostInputs = parseInputPaths(host, 'host');
-  const uiInputs = parseSourcePaths(webview);
+  const uiInputs = webviews.flatMap(parseSourcePaths);
 
   assert.ok(
     !hostInputs.some((path) =>
@@ -287,6 +289,7 @@ export function verifyUiLicenses(text: string): void {
     'clsx/license',
     'jsonc-parser/LICENSE.md',
     'picomatch/LICENSE',
+    'zod/LICENSE',
   ]) {
     const section = text
       .split(`${path}\n\n`)[1]
@@ -301,17 +304,19 @@ export function verifyUiLicenses(text: string): void {
 }
 
 export async function verifyPackage(vsixPath: string): Promise<void> {
-  const [host, webview, helper] = await Promise.all([
+  const [host, helper, ...webviews] = await Promise.all([
     readFile('.artifacts/build-host.json', 'utf8'),
-    readFile('dist/webview.js.map', 'utf8'),
     readFile('.artifacts/build-squash-helper.json', 'utf8'),
+    readFile('dist/webview.js.map', 'utf8'),
+    readFile('dist/source-control.js.map', 'utf8'),
+    readFile('dist/mount.js.map', 'utf8'),
   ]);
 
   const hostMetafile: unknown = JSON.parse(host);
-  const webviewSourceMap: unknown = JSON.parse(webview);
+  const webviewSourceMaps = webviews.map((map): unknown => JSON.parse(map));
   const helperMetafile: unknown = JSON.parse(helper);
 
-  verifyBuildInputs(hostMetafile, webviewSourceMap);
+  verifyBuildInputs(hostMetafile, ...webviewSourceMaps);
   verifySquashHelperInputs(helperMetafile);
   const contents = await new Promise<Map<string, Buffer>>(
     (resolveContents, reject) => {

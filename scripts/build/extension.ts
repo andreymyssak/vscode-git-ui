@@ -65,6 +65,7 @@ const licenses = [
   'zustand/LICENSE',
   'jsonc-parser/LICENSE.md',
   'picomatch/LICENSE',
+  'zod/LICENSE',
 ];
 
 await writeFile(

@@ -9,6 +9,8 @@
 !dist/extension.cjs
 !dist/squash-helper.cjs
 !dist/webview.js
+!dist/mount.js
+!dist/source-control.js
 !dist/webview.css
 !dist/codicon.ttf
 !dist/UI_LICENSES.txt

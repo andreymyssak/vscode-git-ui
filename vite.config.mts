@@ -9,7 +9,7 @@ import { extensionDefines } from './scripts/shared/extension.ts';
 
 const compilerOptions = {
   target: '19',
-  panicThreshold: 'all',
+  panicThreshold: 'critical_errors',
 } satisfies PluginOptions;
 
 export default defineConfig(({ mode }) => ({
@@ -42,10 +42,14 @@ export default defineConfig(({ mode }) => ({
     modulePreload: false,
     minify: mode === 'production',
     rolldownOptions: {
-      input: 'src/webview/app/entrypoint/main.tsx',
+      input: {
+        webview: 'src/webview/app/entrypoint/main.tsx',
+        'source-control': 'src/webview/app/entrypoint/source-control.tsx',
+      },
       output: {
-        format: 'iife',
-        entryFileNames: 'webview.js',
+        format: 'es',
+        entryFileNames: '[name].js',
+        chunkFileNames: '[name].js',
         assetFileNames: (asset) =>
           asset.names.some((name) => name.endsWith('.css'))
             ? 'webview.css'

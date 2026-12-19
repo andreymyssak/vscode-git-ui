@@ -1,14 +1,14 @@
 import { isAbsolute, relative, sep } from 'node:path';
 
 import * as vscode from 'vscode';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 
 import type { GitApiAccess } from '../git/api';
 import type { BlameQuery } from '../git/blame-model';
 import { containsRoot } from '../git/paths';
 
 const gitMetadata = z.object({
-  path: z.string().min(1).refine(isAbsolute),
+  path: z.string().check(z.refine(isAbsolute)),
   ref: z.string(),
 });
 const fullSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;

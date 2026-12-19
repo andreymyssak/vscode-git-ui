@@ -138,7 +138,7 @@ export class GitViewProvider implements vscode.WebviewViewProvider {
     const tabs = attachWorkbenchTabs(webview);
     const diagnostics = attachPanelDiagnostics(view);
 
-    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body data-tab-style="${tabs.initial}"><main id="app"><p role="status">Connecting to Git…</p></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body data-tab-style="${tabs.initial}"><main id="app"><p role="status">Connecting to Git…</p></main><script type="module" nonce="${nonce}" src="${script}"></script></body></html>`;
     let controller: PanelController | null = null;
     let initializing: Promise<PanelController | null> | null = null;
     let initialization: AbortController | null = null;

@@ -1,5 +1,24 @@
 import { expect, test } from '../fixtures/browser';
 
+for (const [route, view, other] of [
+  ['/', 'webview.js', 'source-control.js'],
+  ['/source-control.html', 'source-control.js', 'webview.js'],
+] as const) {
+  test(`${route} loads shared code and only its own view`, async ({ page }) => {
+    const scripts: string[] = [];
+
+    page.on('request', (request) => {
+      if (request.resourceType() === 'script')
+        scripts.push(new URL(request.url()).pathname);
+    });
+    await page.goto(route);
+    await expect(page.getByRole('tab', { selected: true })).toBeVisible();
+    expect(scripts).toContain('/mount.js');
+    expect(scripts).toContain('/' + view);
+    expect(scripts).not.toContain('/' + other);
+  });
+}
+
 test('Strict Mode subscribes before ready without repeating it', async ({
   page,
 }) => {
@@ -162,7 +181,7 @@ for (const path of ['/', '/development.html']) {
         JSON.stringify({
           repositoryId: 'one',
           activeView: 'log',
-          scope: { kind: 'head' },
+          scope: { kind: 'all' },
           text: '',
           selectedRefId: null,
           selection: null,
@@ -173,6 +192,7 @@ for (const path of ['/', '/development.html']) {
     );
     await page.goto(path);
     await expect(page.locator('[data-commit-row]').first()).toBeVisible();
+    await expect(page.locator('#scope')).toHaveText('All branches');
     await expect
       .poll(() =>
         page.evaluate(

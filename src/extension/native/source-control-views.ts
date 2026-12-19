@@ -132,7 +132,7 @@ export class SourceControlViews
 
     webview.options = { enableScripts: true, localResourceRoots: [dist] };
     const script = webview
-      .asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js'))
+      .asWebviewUri(vscode.Uri.joinPath(dist, 'source-control.js'))
       .toString();
     const style = webview
       .asWebviewUri(vscode.Uri.joinPath(dist, 'webview.css'))
@@ -145,7 +145,7 @@ export class SourceControlViews
     );
     const tabs = attachWorkbenchTabs(webview);
 
-    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body data-view="source-control" data-tab-style="${tabs.initial}"><main id="app"><p role="status">Connecting to Git…</p></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${style}"></head><body data-view="source-control" data-tab-style="${tabs.initial}"><main id="app"><p role="status">Connecting to Git…</p></main><script type="module" nonce="${nonce}" src="${script}"></script></body></html>`;
     void this.service.setVisible(view.visible);
     this.viewSubscriptions.push(
       fileIcons,

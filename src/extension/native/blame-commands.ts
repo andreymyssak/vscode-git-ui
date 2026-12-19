@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { z } from 'zod';
+import * as z from 'zod/mini';
 
 import { commandId } from '../../shared/extension-identity';
 import { createGitAdapter, type GitAdapter } from '../git/adapter';
@@ -12,13 +12,13 @@ import { showOperationError } from './operation-feedback';
 
 const menuArgument = z.object({
   uri: z.custom<vscode.Uri>((value) => value instanceof vscode.Uri),
-  lineNumber: z.number().int().positive(),
+  lineNumber: z.int().check(z.positive()),
 });
 const commitArgument = z.object({
-  documentUri: z.string().min(1),
-  sha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i),
-  filePath: z.string().min(1).optional(),
-  snapshotId: z.string().uuid().optional(),
+  documentUri: z.string().check(z.minLength(1)),
+  sha: z.string().check(z.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)),
+  filePath: z.optional(z.string().check(z.minLength(1))),
+  snapshotId: z.optional(z.uuid()),
 });
 const cancelled = (error: unknown) =>
   error instanceof Error && error.name === 'AbortError';

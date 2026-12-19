@@ -46,23 +46,29 @@ for (const fixture of [
   });
 }
 
-for (const asset of ['webview.js', 'webview.css', 'codicon.ttf'])
+for (const asset of [
+  'webview.js',
+  'mount.js',
+  'source-control.js',
+  'webview.css',
+  'codicon.ttf',
+])
   await copyFile(`dist/${asset}`, `${root}/${asset}`);
 await writeFile(
   `${root}/index.html`,
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="webview.css"></head><body><main id="app"></main><script src="fake-vscode-host.js"></script><script src="webview.js"></script></body></html>',
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="webview.css"></head><body><main id="app"></main><script type="module" src="fake-vscode-host.js"></script><script type="module" src="webview.js"></script></body></html>',
 );
 await writeFile(
   `${root}/react-probe.html`,
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="react-probe.css"></head><body><main id="app"></main><script src="react-probe.js"></script></body></html>',
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="react-probe.css"></head><body><main id="app"></main><script type="module" src="react-probe.js"></script></body></html>',
 );
 await writeFile(
   `${root}/development.html`,
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="development.css"></head><body><main id="app"></main><script src="fake-vscode-host.js"></script><script src="development.js"></script></body></html>',
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="development.css"></head><body><main id="app"></main><script type="module" src="fake-vscode-host.js"></script><script type="module" src="development.js"></script></body></html>',
 );
 await writeFile(
   `${root}/source-control.html`,
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="webview.css"></head><body data-view="source-control"><main id="app"></main><script src="source-control-host.js"></script><script src="webview.js"></script></body></html>',
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="webview.css"></head><body data-view="source-control"><main id="app"></main><script type="module" src="source-control-host.js"></script><script type="module" src="source-control.js"></script></body></html>',
 );
 await preview({
   configFile: false,
