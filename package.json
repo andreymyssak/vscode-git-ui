@@ -2,7 +2,7 @@
   "name": "git-ui-native",
   "version": "0.6.1",
   "private": true,
-  "description": "Finally, a proper Git UI for VS Code. Inspired by JetBrains IDEs.",
+  "description": "A JetBrains-style Git workflow with the native look and feel of VS Code.",
   "icon": "assets/marketplace-icon.png",
   "repository": {
     "type": "git",

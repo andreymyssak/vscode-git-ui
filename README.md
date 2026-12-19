@@ -2,23 +2,25 @@
 
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.txt)
 
-**Finally, a proper Git UI for VS Code. Completely free and open source. No subscriptions or paid tiers.**
+**A JetBrains-style Git workflow with the native look and feel of VS Code.**
 
-Git UI helps you browse history, inspect changes, trace lines with Git Blame, commit the files you choose, and keep unfinished work in stashes. It opens comparisons in VS Code's native diff editor.
+If you've used the Git tool window in [IntelliJ IDEA](https://github.com/JetBrains/intellij-community), you'll recognize the layout. Your branches, commit graph, and changed files sit side by side below the editor.
 
-Inspired by the Git tool window in JetBrains' [IntelliJ IDEA Community Edition](https://github.com/JetBrains/intellij-community).
+Git UI uses VS Code's native menus, pickers, dialogs, and notifications. The panel follows [VS Code's theming guidelines](https://code.visualstudio.com/api/ux-guidelines/webviews) and picks up your UI font, colors, and file icons automatically.
+
+Free and open source, with no subscriptions or paid tiers.
 
 ## Browse history and inspect changes
 
-![Browse commits and branches, inspect a native diff, search history, update a branch with visible progress, and view worktrees while Git UI stays below the open editor in Dark Modern](assets/readme/browsing-dark.gif)
+Git UI opens **Log** the first time you open a trusted Git workspace. Select a commit to see what changed. Open a file to compare revisions in VS Code's built-in diff editor.
 
-Start updates for several branches without leaving the Log. Progress appears beside each branch, and history refreshes have their own loading line. [See two updates in progress](assets/readme/concurrent-updates.png).
+![Browse commits, open a diff, search for pagination, and switch from Log to Worktrees in Git UI](assets/readme/browsing-dark.gif)
 
-## Fits your VS Code theme
+## Switch themes
+
+When you switch themes, the commit graph updates with the editor. Git UI uses the same selection colors and focus outlines as Source Control.
 
 ![Switch between Dark Modern and Light Modern using VS Code's theme picker, with both the editor and Git UI changing together](assets/readme/themes.gif)
-
-The panel follows your VS Code theme.
 
 ## Git Blame
 
@@ -26,13 +28,11 @@ The panel follows your VS Code theme.
 
 Choose **Git UI: Annotate with Git Blame** from the editor's line-number menu to see who changed each line and when.
 
-## Improved Source Control
+## Commit selected files in Source Control
 
-![Review Merge Changes, Staged Changes and Changes, abort a conflicted merge, then commit two checked files with a loading line while leaving other files unchanged](assets/readme/changes.gif)
+In **Source Control**, expand **Git UI Changes** and check the files you want to commit. The other changes stay in your working tree. The Commit button shows the destination branch. Press **Cmd+Enter** on macOS or **Ctrl+Enter** on Windows and Linux to commit the checked files.
 
-See conflicts, staged edits and other changes in separate groups. Check the files you want to commit, and use the native editor to review changes or resolve conflicts. A loading line shows progress without moving the commit editor, and the file list follows changes made in VS Code or the terminal. The Commit button shows the destination branch. Use Cmd+Enter on macOS or Ctrl+Enter on Windows and Linux to commit the checked files.
-
-While Git works, you can keep opening diffs, browsing stashes, or working in a separate repository.
+![Select one file from Staged Changes and one from Changes, then commit both to main and leave the other files untouched](assets/readme/changes.gif)
 
 ### Stashes
 
@@ -49,9 +49,7 @@ Keep unfinished work in named stashes. Restore a whole stash or just the files y
 
 Branch, commit, and worktree lists support multiple selection. Use VS Code's Source Control and editors to resolve conflicts.
 
-## Get started
-
-Install Git UI and open a Git repository in VS Code. The **Git UI** tab in the bottom panel loads your branches and history automatically. In Source Control, expand **Git UI Changes** to find the **Commit** and **Stashes** tabs. You can hide the built-in Changes view if you prefer the checkbox workflow.
+During a checkout, merge, rebase, or update, the branch tree shows which branch is busy. Keep browsing commits or update an unrelated branch. Hover over the status in the header to see all active operations. [See two branch updates in progress](assets/readme/concurrent-updates.png).
 
 ## Your repositories stay yours
 
