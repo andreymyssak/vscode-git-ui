@@ -359,6 +359,13 @@ export class PanelActions {
             this.prompts.askSquashMessage ?? (() => Promise.resolve(null)),
         })) ?? { action: null }
       );
+    if (action.kind === 'merge-branch' || action.kind === 'rebase-branch') {
+      // The reviewed tips are checked again before writing. Commit browsing does not change them.
+      const context = this.session.repositoryAbort.signal;
+
+      return { action: await this.prepare(action, request), context };
+    }
+
     const context = AbortSignal.any([
       this.session.abort.signal,
       this.session.rangeAbort.signal,
@@ -370,8 +377,6 @@ export class PanelActions {
       ...([
         'edit-commit-message',
         'cherry-pick',
-        'merge-branch',
-        'rebase-branch',
         'create-worktree',
         'branch-from-commit',
         'tag-from-commit',

@@ -25,6 +25,7 @@ export class QuerySession {
   selectedShas: readonly string[] = [];
   rangeRevision = 0;
   rangeAbort = new AbortController();
+  repositoryAbort = new AbortController();
   selection: Selection | null = null;
   anchor: ScrollAnchor | null = null;
   repositoryInfo: RepositoryInfo | null = null;
@@ -52,6 +53,11 @@ export class QuerySession {
     this.selectedShas = [];
     this.abort.abort();
     this.abort = new AbortController();
+    if (this.repositoryId !== repositoryId) {
+      this.repositoryAbort.abort();
+      this.repositoryAbort = new AbortController();
+    }
+
     this.repositoryId = repositoryId;
     this.generation = generation;
     this.selectedSha = null;
@@ -188,6 +194,7 @@ export class QuerySession {
   }
 
   dispose(): void {
+    this.repositoryAbort.abort();
     this.detailAbort.abort();
     this.rangeAbort.abort();
     this.abort.abort();
