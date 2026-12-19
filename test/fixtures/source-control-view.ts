@@ -5,7 +5,7 @@ import { expect } from '@playwright/test';
 import * as vscode from 'vscode';
 
 import { CHANGES_VIEW_ID } from '../../src/shared/extension-identity';
-import { nativeBrowser } from './native-panel';
+import { nativeBrowser, selectNativeTab } from './native-panel';
 
 export async function sourceControlFrame(): Promise<Frame> {
   const browser = await nativeBrowser();
@@ -60,14 +60,13 @@ export async function sourceControlFrame(): Promise<Frame> {
   // The view command can return before its document has loaded and can receive focus.
   await activeFrame.page().bringToFront();
   await vscode.commands.executeCommand(`${CHANGES_VIEW_ID}.focus`);
-  await activeFrame.getByRole('tab', { name: 'Commit', exact: true }).click();
-  await expect(
-    activeFrame.getByRole('tab', { name: 'Commit', exact: true }),
-  ).toHaveAttribute('aria-selected', 'true');
-  await activeFrame.getByRole('tab', { name: 'Commit', exact: true }).focus();
+  const commit = activeFrame.getByRole('tab', { name: 'Commit', exact: true });
+
+  await commit.focus();
   await expect
     .poll(() => activeFrame.evaluate(() => document.hasFocus()))
     .toBe(true);
+  await selectNativeTab(commit);
 
   return activeFrame;
 }

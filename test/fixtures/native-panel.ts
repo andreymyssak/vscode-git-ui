@@ -69,6 +69,19 @@ export async function nativePanel(repositoryId: string): Promise<Frame> {
   return frame;
 }
 
+export async function selectNativeTab(tab: Locator): Promise<void> {
+  // Keyboard focus can reach a webview before VS Code routes pointer events to it.
+  await tab.blur();
+  await expect
+    .poll(async () => {
+      await tab.click();
+
+      return tab.evaluate((node) => node.matches(':focus'));
+    })
+    .toBe(true);
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
 export async function selectNativeRepository(
   repositoryId: string,
 ): Promise<Frame> {
@@ -142,7 +155,7 @@ export async function selectNativeRepository(
 
   if (!frame) throw new Error('Native Git history panel did not load.');
   await frame.page().bringToFront();
-  await frame.getByRole('tab', { name: 'Log', exact: true }).click();
+  await selectNativeTab(frame.getByRole('tab', { name: 'Log', exact: true }));
   await vscode.commands.executeCommand('notifications.hideToasts');
   const picker = frame.getByRole('button', {
     name: 'Select repository',
@@ -150,11 +163,12 @@ export async function selectNativeRepository(
   });
 
   if (await picker.isVisible()) {
-    await picker.click();
+    await picker.press('Enter');
     const input = frame
       .page()
       .getByPlaceholder('Select repository', { exact: true });
 
+    await expect(input).toBeVisible();
     await input.fill(basename(vscode.Uri.parse(repositoryId).fsPath));
     const choice = frame
       .page()

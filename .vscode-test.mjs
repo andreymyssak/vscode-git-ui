@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,6 +12,7 @@ writeFileSync(gitConfig, '');
 const base = {
   env: {
     GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_CONFIG_COUNT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
     GIT_UI_TEST_ARTIFACTS: resolve('.artifacts'),
@@ -42,13 +43,16 @@ const nativeMocha = {
 const untrustedProfile = mkdtempSync(join(tmpdir(), 'gnu-trust-'));
 const nativeProfile = mkdtempSync(join(tmpdir(), 'gnu-native-'));
 const untrustedWorkspace = resolve('.artifacts/untrusted-workspace');
-const nativeWorkspace = mkdtempSync(resolve('.artifacts/native-workspace-'));
+const nativeWorkspace = realpathSync(
+  mkdtempSync(join(tmpdir(), 'gnu-workspace-')),
+);
 
 mkdirSync(untrustedWorkspace, { recursive: true });
 mkdirSync(join(nativeProfile, 'User'));
 writeFileSync(
   join(nativeProfile, 'User/settings.json'),
   JSON.stringify({
+    'scm.defaultViewMode': 'tree',
     'window.menuStyle': 'custom',
     'window.dialogStyle': 'custom',
   }),
