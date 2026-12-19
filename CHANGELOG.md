@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/andreymyssak/vscode-git-ui/compare/v0.6.1...v0.7.0) (2026-12-19)
+
+### Features
+
+- **log:** show active and queued branch operations and disable conflicting checkouts, merges and rebases ([15db230](https://github.com/andreymyssak/vscode-git-ui/commit/15db23083ebdcf38c34dc1c2002c66afacb70a4c))
+
+### Bug Fixes
+
+- **log:** keep merges and rebases running while you browse other commits ([cbcb99d](https://github.com/andreymyssak/vscode-git-ui/commit/cbcb99d91f36b4bb8c924a5887acecf94b95b49a))
+- **startup:** open Git UI on Log once per trusted Git workspace and respect later panel choices ([a57ad7c](https://github.com/andreymyssak/vscode-git-ui/commit/a57ad7c17ebb860db7e50710924fd7cf22285e7d))
+
+### Performance Improvements
+
+- load Log and Source Control separately to reduce the code each view loads ([ffdda2d](https://github.com/andreymyssak/vscode-git-ui/commit/ffdda2d1cc91389e01aeedf986bedd5df6f14cb5))
+
 ## [0.6.1](https://github.com/andreymyssak/vscode-git-ui/compare/v0.6.0...v0.6.1) (2026-12-02)
 
 ### Bug Fixes
