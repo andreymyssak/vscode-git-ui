@@ -293,7 +293,9 @@ test('a running branch update spins its row while loaded history remains idle', 
   expect(
     container.querySelector('#history-pane > [aria-hidden="true"]'),
   ).toBeNull();
-  expect(container.querySelector('#status')).not.toBeVisible();
+  expect(container.querySelector('#status')).toHaveTextContent(
+    'Updating main…',
+  );
 });
 
 test('a finished branch write enables its menu as soon as fresh references arrive', () => {

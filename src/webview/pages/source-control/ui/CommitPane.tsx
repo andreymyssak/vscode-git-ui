@@ -349,11 +349,7 @@ export function CommitPane({
                   aria-describedby={helpId}
                   onClick={submit}
                 >
-                  <Icon
-                    name={
-                      committing ? 'loading codicon-modifier-spin' : 'check'
-                    }
-                  />
+                  <Icon name={committing ? 'loading' : 'check'} />
                   <span className={styles.commitLabel}>
                     {committing
                       ? amending

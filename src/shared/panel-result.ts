@@ -44,6 +44,8 @@ function isRepository(value: unknown): value is RepositoryInfo {
 function isOperationDescription(value: unknown): boolean {
   return (
     isRecord(value) &&
+    (value.changesHead === undefined ||
+      typeof value.changesHead === 'boolean') &&
     (value.section === undefined ||
       value.section === 'branches' ||
       value.section === 'history' ||

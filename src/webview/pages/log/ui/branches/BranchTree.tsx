@@ -239,6 +239,17 @@ export function BranchTree({
   ];
   const running = active.filter((item) => item.phase === 'running');
   const pendingWrites = [...running, ...waiting];
+  const headBusy = pendingWrites.some((item) => item.changesHead);
+  const busyRefs = new Set(pendingWrites.flatMap((item) => item.refIds));
+  const progressByRef = new Map<string, string>();
+
+  for (const item of waiting)
+    if (!item.section || item.section === 'branches')
+      for (const id of item.refIds)
+        progressByRef.set(id, `Queued: ${item.label}`);
+  for (const item of running)
+    if (!item.section || item.section === 'branches')
+      for (const id of item.refIds) progressByRef.set(id, item.label);
 
   const draw = (node: BranchNode): React.ReactElement => {
     const ref = node.reference;
@@ -258,28 +269,9 @@ export function BranchTree({
     const selected = ref
       ? selectedRefIds.includes(ref.id)
       : !selectedRefIds.length && node.id === current;
-    const waitingForRef = waiting.find(
-      (item) =>
-        ref &&
-        (item.section ?? 'branches') === 'branches' &&
-        item.refIds.includes(ref.id),
-    );
-    const runningForRef = running.find(
-      (item) =>
-        ref &&
-        (item.section ?? 'branches') === 'branches' &&
-        item.refIds.includes(ref.id),
-    );
-    const progress = runningForRef
-      ? runningForRef.label
-      : waitingForRef
-        ? `Queued: ${waitingForRef.label}`
-        : null;
+    const progress = ref ? (progressByRef.get(ref.id) ?? null) : null;
     const targetBusy =
-      !referencesReady ||
-      pendingWrites.some((item) =>
-        item.refIds.some((id) => contextIds.includes(id)),
-      );
+      !referencesReady || contextIds.some((id) => busyRefs.has(id));
     const context = ref
       ? {
           webviewSection: 'branch',
@@ -293,12 +285,15 @@ export function BranchTree({
           refSelectionCount: contextIds.length,
           refIds: contextIds,
           refsCanDelete: canDelete,
+          refHeadBusy: headBusy,
           refCanIntegrate:
+            !headBusy &&
             contextIds.length === 1 &&
             !!currentBranch &&
             ref.kind !== 'tag' &&
             !node.current,
           refCanUpdate:
+            !(headBusy && node.current) &&
             !targetBusy &&
             contextIds.length === 1 &&
             ref.kind === 'local' &&
@@ -324,7 +319,7 @@ export function BranchTree({
         data-vscode-context={context ? JSON.stringify(context) : undefined}
         aria-label={node.name + (node.current ? ' (Current branch)' : '')}
         aria-selected={selected}
-        title={ref?.name ?? node.name}
+        title={progress ?? ref?.name ?? node.name}
         selected={selected}
         open={expansion.get(node.id) ?? false}
         style={

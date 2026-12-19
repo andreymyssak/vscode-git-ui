@@ -232,7 +232,7 @@
       {
         "command": "gitUI.checkout",
         "title": "Checkout",
-        "enablement": "!logOperationBusy && refKind != tag && !refCurrent"
+        "enablement": "!logOperationBusy && !refHeadBusy && refKind != tag && !refCurrent"
       },
       {
         "command": "gitUI.create-branch",

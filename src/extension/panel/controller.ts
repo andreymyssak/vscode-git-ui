@@ -616,7 +616,7 @@ export class PanelController {
       repositoryId: request.repositoryId,
       requestId: request.requestId,
       action: action.kind,
-      description: describeLogAction(action),
+      description: describeLogAction(action, this.session.repositoryInfo),
       key: JSON.stringify(action),
       independent: preparation.kind === 'captured',
       concurrent:

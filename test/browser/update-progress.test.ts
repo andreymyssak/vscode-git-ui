@@ -58,7 +58,7 @@ for (const width of [620, 1280])
     const spinner = current.getByLabel('Updating main…', { exact: true });
 
     await expect(spinner).toBeVisible();
-    await expect(page.getByRole('status')).toBeHidden();
+    await expect(page.getByRole('status')).toHaveText('Updating main…');
     await expect(current.locator('.codicon-loading')).toBeVisible();
     await expect(current.locator('[data-incoming]')).toHaveCount(0);
     await expect(topic.locator('[data-incoming]')).toHaveText('3');

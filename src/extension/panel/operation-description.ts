@@ -1,10 +1,15 @@
-import type { ActiveLogOperation, UserAction } from '../../shared/messages';
+import type {
+  LogOperationDescription,
+  UserAction,
+} from '../../shared/messages';
+import type { RepositoryInfo } from '../../shared/model';
 
 /** Copying is read-only; every Git change shares the Log's operation lifecycle. */
 export function describeLogAction(
   action: UserAction,
-): Pick<ActiveLogOperation, 'label' | 'refIds' | 'section'> | null {
-  const section: NonNullable<ActiveLogOperation['section']> =
+  repository?: RepositoryInfo | null,
+): LogOperationDescription | null {
+  const section: NonNullable<LogOperationDescription['section']> =
     action.kind === 'create-worktree' || action.kind === 'delete-worktrees'
       ? 'worktrees'
       : [
@@ -20,10 +25,19 @@ export function describeLogAction(
           ].includes(action.kind)
         ? 'history'
         : 'branches';
+  const currentBranch = repository?.branch;
+  const changesHead =
+    action.kind === 'checkout' ||
+    action.kind === 'merge-branch' ||
+    action.kind === 'rebase-branch' ||
+    (action.kind === 'update-branch' &&
+      currentBranch &&
+      action.refId === `refs/heads/${currentBranch}`);
   const describe = (label: string, refIds: string[] = []) => ({
     label,
     refIds,
     section,
+    ...(changesHead ? { changesHead: true } : {}),
   });
   const name =
     'refId' in action

@@ -37,6 +37,7 @@ const progress = (phase: 'running' | 'refreshing' | 'finished') => ({
       ? null
       : {
           label: 'Updating main…',
+          changesHead: true,
           refIds: ['refs/heads/main'],
           phase,
           section: 'branches',

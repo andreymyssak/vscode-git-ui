@@ -500,3 +500,59 @@ test('Restore waits for deletion refresh and owns progress until its own refresh
     operation: null,
   });
 });
+
+test.each(['checkout', 'merge-branch', 'rebase-branch'] as const)(
+  '%s prevents a conflicting checkout while browsing the Log stays available',
+  async (kind) => {
+    const f = fixture(true, true, {
+      confirmBranchIntegration: async () => true,
+    });
+    const write = deferred<OperationResult>();
+    const started = deferred<void>();
+    const calls: string[] = [];
+    let context: AbortSignal | undefined;
+
+    f.adapter.history = async () => history;
+    f.adapter.operate = async (_id, action, signal) => {
+      calls.push(action.kind);
+      context = signal;
+      started.resolve();
+
+      return write.promise;
+    };
+
+    await f.controller.selectRepository('one');
+    const pending = f.controller.handle(
+      f.request({
+        kind: 'action',
+        action: { kind, refId: 'refs/heads/topic' },
+      }),
+    );
+
+    onTestFinished(async () => {
+      write.resolve({ kind: 'cancelled', backend: null });
+      await pending;
+      f.controller.dispose();
+    });
+    await started.promise;
+    expect(f.sent.at(-1)?.body).toMatchObject({
+      kind: 'operation-progress',
+      operation: { changesHead: true, phase: 'running' },
+    });
+    await f.controller.handle(
+      f.request({
+        kind: 'action',
+        action: {
+          kind: kind === 'checkout' ? 'merge-branch' : 'checkout',
+          refId: 'refs/heads/topic',
+        },
+      }),
+    );
+    await f.controller.handle(f.request({ kind: 'select-commit', sha: a }));
+    expect(f.sent.some(({ body }) => body.kind === 'details')).toBe(true);
+    expect(calls).toEqual([kind]);
+    if (kind !== 'checkout') expect(context?.aborted).toBe(false);
+    await f.controller.selectRepository('two');
+    if (kind !== 'checkout') expect(context?.aborted).toBe(true);
+  },
+);

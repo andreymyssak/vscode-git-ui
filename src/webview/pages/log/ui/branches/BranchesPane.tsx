@@ -306,11 +306,7 @@ export function BranchesPane({
             }}
           />
           <ActionButton
-            icon={
-              fetching || fetchQueued
-                ? 'loading codicon-modifier-spin'
-                : 'cloud-download'
-            }
+            icon={fetching || fetchQueued ? 'loading' : 'cloud-download'}
             id="fetch"
             className={styles.icon}
             label="Fetch All Remotes"
@@ -323,7 +319,9 @@ export function BranchesPane({
                   : 'Download remote commits without changing local branches.'
             }
             aria-description="Download remote commits without changing local branches."
-            disabled={!data.repository || data.loading}
+            disabled={
+              !data.repository || data.loading || fetching || fetchQueued
+            }
             onClick={() =>
               onIntent({
                 kind: 'request',

@@ -72,8 +72,34 @@ export function PanelHeader({
     state.operation?.phase === 'running' && state.operation.section === section
       ? state.operation
       : null;
+  const operations = state.operation
+    ? [state.operation, ...(state.operation.concurrent ?? [])]
+    : [];
+  const branches =
+    state.activeView === 'log'
+      ? operations.filter(
+          (item) =>
+            (item.section ?? 'branches') === 'branches' &&
+            item.phase !== 'refreshing',
+        )
+      : [];
+  const labels = [
+    ...branches.map((item) =>
+      item.phase === 'waiting' ? `Queued: ${item.label}` : item.label,
+    ),
+    ...(state.operation?.queued ?? [])
+      .filter((item) => (item.section ?? 'branches') === 'branches')
+      .map((item) => `Queued: ${item.label}`),
+  ];
+  const branchStatus =
+    branches.length &&
+    !queuedOperation &&
+    (state.commitCount || state.retainHistory)
+      ? labels[0] + (labels.length > 1 ? ` (${labels.length})` : '')
+      : '';
   const status =
-    state.activeView === 'debug'
+    branchStatus ||
+    (state.activeView === 'debug'
       ? ''
       : historyLoading
         ? state.restoring
@@ -96,7 +122,7 @@ export function PanelHeader({
                     !state.retainHistory &&
                     !state.error
                   ? 'No commits in these results.'
-                  : '';
+                  : '');
 
   return (
     <header className={`${styles.header} ${workbenchTabs.bar}`}>
@@ -163,13 +189,15 @@ export function PanelHeader({
         <div
           id="status"
           className={
-            historyLoading || worktreesLoading || activeOperation
+            !branchStatus &&
+            (historyLoading || worktreesLoading || activeOperation)
               ? styles.loading
               : styles.status
           }
           role="status"
           hidden={!status}
-          title={status}
+          title={branchStatus ? labels.join('\n') : status}
+          aria-atomic="true"
         >
           {status}
         </div>

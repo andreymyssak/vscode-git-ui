@@ -26,16 +26,19 @@ export interface Result<T> {
   generation: number;
   body: T;
 }
-export interface RunningLogOperation {
-  requestId: string;
+export interface LogOperationDescription {
   label: string;
   refIds: string[];
-  phase: 'waiting' | 'running' | 'refreshing';
   section?: 'branches' | 'history' | 'worktrees';
+  changesHead?: boolean;
+}
+export interface RunningLogOperation extends LogOperationDescription {
+  requestId: string;
+  phase: 'waiting' | 'running' | 'refreshing';
 }
 export interface ActiveLogOperation extends RunningLogOperation {
   concurrent?: RunningLogOperation[];
-  queued?: Pick<ActiveLogOperation, 'label' | 'refIds' | 'section'>[];
+  queued?: LogOperationDescription[];
 }
 export type SetupState =
   'ready' | 'no-repository' | 'git-disabled' | 'untrusted';

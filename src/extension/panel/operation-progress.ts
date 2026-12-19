@@ -1,4 +1,8 @@
-import type { PanelBody, RunningLogOperation } from '../../shared/messages';
+import type {
+  LogOperationDescription,
+  PanelBody,
+  RunningLogOperation,
+} from '../../shared/messages';
 import type { OperationResult } from '../../shared/model';
 import { diagnostics } from '../diagnostics';
 
@@ -14,7 +18,7 @@ interface Operation {
   repositoryId: string;
   requestId: string;
   action?: string;
-  description: Pick<Progress, 'label' | 'refIds' | 'section'> | null;
+  description: LogOperationDescription | null;
   key?: string;
   independent?: boolean;
   concurrent?: boolean;
@@ -89,7 +93,16 @@ export class PanelOperations {
     const pending =
       this.pending.get(repositoryId) ?? new Map<string, PendingOperation>();
 
-    if (pending.has(key)) {
+    // A second checkout or integration would run against a different HEAD.
+    const headBusy =
+      description.changesHead &&
+      [...pending.values()].some(
+        (item) =>
+          item.phase !== 'refreshing' &&
+          item.operation.description?.changesHead,
+      );
+
+    if (pending.has(key) || headBusy) {
       diagnostics.record('operation.duplicate', {
         repositoryId,
         requestId,

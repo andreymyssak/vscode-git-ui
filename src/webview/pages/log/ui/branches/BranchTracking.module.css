@@ -27,20 +27,6 @@
 }
 .spinner :global(.codicon) {
   transform: none;
-  animation: spin 1.2s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spinner :global(.codicon) {
-    animation: none;
-  }
-}
-:global(.vscode-reduce-motion) .spinner :global(.codicon) {
-  animation: none;
 }
 .tooltip {
   z-index: 1100;

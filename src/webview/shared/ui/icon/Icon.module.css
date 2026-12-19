@@ -8,3 +8,20 @@
   stroke-linejoin: round;
   pointer-events: none;
 }
+.loading {
+  flex-shrink: 0;
+  display: inline-block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading {
+    animation: spin 1s linear infinite;
+  }
+}
+:global(.vscode-reduce-motion) .loading {
+  animation: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

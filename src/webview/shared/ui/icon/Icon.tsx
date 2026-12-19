@@ -1,3 +1,5 @@
+import clsx from 'clsx';
+
 import styles from './Icon.module.css';
 
 export const actionPaths = {
@@ -13,8 +15,13 @@ export const actionPaths = {
   cherry:
     'M9 1c0 3-2 3-3 5M9 1c0 3 3 3 3 6M7 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0M15 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
 } as const;
+
+function isActionIcon(name: string): name is keyof typeof actionPaths {
+  return Object.hasOwn(actionPaths, name);
+}
+
 export function Icon({ name }: { name: string }) {
-  const path = Object.entries(actionPaths).find(([key]) => key === name)?.[1];
+  const path = isActionIcon(name) ? actionPaths[name] : undefined;
 
   if (path)
     return (
@@ -23,5 +30,13 @@ export function Icon({ name }: { name: string }) {
       </svg>
     );
 
-  return <span className={'codicon codicon-' + name} aria-hidden="true" />;
+  return (
+    <span
+      className={clsx(
+        'codicon codicon-' + name,
+        name === 'loading' && styles.loading,
+      )}
+      aria-hidden="true"
+    />
+  );
 }
