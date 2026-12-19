@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -155,12 +155,16 @@ if (prepared.kind === 'restricted') {
 } else {
   mkdirSync('.artifacts', { recursive: true });
   const profile = mkdtempSync(join(tmpdir(), 'gnu-installed-'));
-  const workspace = mkdtempSync(resolve('.artifacts/installed-workspace-'));
+  // VS Code can open the parent Git repository when the workspace sits in this checkout.
+  const workspace = realpathSync(
+    mkdtempSync(join(tmpdir(), 'gnu-installed-workspace-')),
+  );
 
   mkdirSync(join(profile, 'User'));
   writeFileSync(
     join(profile, 'User/settings.json'),
     JSON.stringify({
+      'scm.defaultViewMode': 'tree',
       'window.menuStyle': 'custom',
       'window.dialogStyle': 'custom',
     }),
